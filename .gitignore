@@ -5,3 +5,5 @@ __pycache__/
 captures/
 logs/
 cache/
+build/
+dist/

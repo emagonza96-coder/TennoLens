@@ -14,6 +14,7 @@ from relicscanner.core.features import FeatureRegistry
 def test_load_default_project_config() -> None:
     cfg = load_config(Path("config.json"))
     assert cfg.hotkey == "F10"
+    assert cfg.search_hotkey == "F9"
     assert cfg.monitor == 1
     assert cfg.language == "auto"
     assert cfg.region == RegionConfig(left=0.245, top=0.370, right=0.755, bottom=0.431)
@@ -36,6 +37,7 @@ def test_load_partial_config_uses_defaults(tmp_path: Path) -> None:
     [
         {"monitor": 0},
         {"hotkey": "   "},
+        {"hotkey": "F10", "search_hotkey": "f10"},
         {"region": {"left": 0.8, "top": 0.2, "right": 0.5, "bottom": 0.4}},
         {"region": {"left": 0.1, "top": 0.7, "right": 0.5, "bottom": 0.6}},
         {"thresholds": {"accept": 0.5, "uncertain": 0.7}},
@@ -66,3 +68,22 @@ def test_feature_registry_register_and_lookup() -> None:
     reg.register(DummyFeature())
     assert reg.list_names() == ["price"]
     assert reg.get("PRICE") is not None
+
+
+def test_frozen_config_resolves_paths_relative_to_exe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exe_dir = tmp_path / "app"
+    exe_dir.mkdir()
+    (exe_dir / "config.json").write_text(json.dumps({"hotkey": "F11"}), encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.executable", str(exe_dir / "RelicScanner.exe"))
+
+    cfg = load_config("config.json")
+    assert cfg.hotkey == "F11"
+    assert cfg.captures_dir == exe_dir / "captures"
+    assert cfg.cache_dir == exe_dir / "cache"

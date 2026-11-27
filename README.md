@@ -15,11 +15,12 @@ Herramienta **100 % externa y pasiva** para consultar en tiempo real el valor en
 ## Qué incluye esta Beta
 
 - **Detección automática y captura manual (`F10`)**: vigila la franja inferior de recompensas (`4 Hz`, `players: "auto"` para `2p`–`4p` con respaldo `1p` en *Misión Completada*) y guarda hasta `max_captures` capturas recientes con rotación automática.
+- **Buscador rápido flotante (`F9`)**: abre una barra de búsqueda sobre la pantalla (incluso sobre el juego en modo *Sin bordes*) con sugerencias en vivo mientras escribes, `Tab` para autocompletar, `↑`/`↓` para elegir, `Enter` para consultar y `Esc` para cerrar.
 - **OCR adaptable y catálogo bilingüe (ES/EN)**: preprocesado multi-estrategia tolerante a distintos temas de interfaz, motor `winocr` con respaldo `rapidocr` y catálogo fusionado de `api.warframe.market/v2/items`.
 - **Precios realistas y ducados**: prioriza promedios de ventas cerradas (`48h` / `7d`) frente a órdenes activas (`mín` en vivo), añade valor en ducados y respeta caché local + límite de peticiones.
 - **Overlay integrado**: tarjetas alineadas bajo cada recompensa en escuadras (`2p`–`4p`) o panel compacto en esquina (`1p` y consultas manuales), destacando la mejor opción.
 - **Consola interactiva (`relic>`)**:
-  - `price <nombre>`: consulta precios en español o inglés y actualiza el overlay.
+  - `price <nombre>`: consulta precios en español o inglés y actualiza el overlay (solo disponible en terminal interactiva).
   - Autocompletado con `Tab`, historial con flechas `↑`/`↓` y sugerencias numeradas (`1`..`5`) tolerantes a abreviaturas o errores de escritura.
   - `scan`, `help` y `quit` / `exit`.
 
@@ -34,6 +35,24 @@ python -m venv .venv
 ```
 
 ## Uso rápido
+
+### Opción 1: Ejecutable (`RelicScanner.exe`)
+
+Si compilaste el ejecutable, abre directamente `dist\RelicScanner\RelicScanner.exe` (asegúrate de conservar `config.json` en la misma carpeta) o ejecútalo desde terminal con cualquier parámetro CLI:
+
+```powershell
+.\dist\RelicScanner\RelicScanner.exe
+```
+
+Para recompilar el ejecutable portátil (`--onedir`) tras cambios:
+
+```powershell
+.\.venv\Scripts\pip install pyinstaller
+.\.venv\Scripts\pyinstaller.exe --noconfirm --clean RelicScanner.spec
+Copy-Item config.json dist\RelicScanner\config.json -Force
+```
+
+### Opción 2: Desde Python (`.venv`)
 
 Modo completo (detección automática + `F10` + overlay + consola interactiva):
 
@@ -61,6 +80,7 @@ Otras opciones útiles:
 | Clave | Valor por defecto | Descripción |
 | --- | --- | --- |
 | `hotkey` | `"F10"` | Atajo global para captura manual |
+| `search_hotkey` | `"F9"` | Atajo global para abrir/cerrar el buscador flotante |
 | `monitor` | `1` | Monitor objetivo (`1` = principal) |
 | `players` | `"auto"` | Escuadra automática (`2`–`4`) o fija (`1`–`4`) |
 | `language` | `"auto"` | Idioma de OCR y catálogo (`auto`, `es`, `en`) |

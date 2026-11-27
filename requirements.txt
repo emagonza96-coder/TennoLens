@@ -17,6 +17,7 @@ rapidocr-onnxruntime>=1.4.4
 # Pruebas
 pytest>=8.0.0
 
-# Opcionales / fases siguientes
+# Opcionales / fases siguientes / empaquetado
 # easyocr>=1.7.0
 # psutil>=5.9.0
+# pyinstaller>=6.0.0

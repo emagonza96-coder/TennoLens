@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -94,6 +95,7 @@ class AppConfig:
     """Configuración completa de RelicScanner."""
 
     hotkey: str = "F10"
+    search_hotkey: str = "F9"
     monitor: int = 1
     players: int | str = "auto"
     language: str = "auto"
@@ -113,6 +115,8 @@ class AppConfig:
     def __post_init__(self) -> None:
         if not self.hotkey.strip():
             raise ValueError("hotkey no puede estar vacío")
+        if self.search_hotkey.strip() and self.search_hotkey.strip().lower() == self.hotkey.strip().lower():
+            raise ValueError("search_hotkey debe ser distinto de hotkey")
         if self.monitor < 1:
             raise ValueError(f"monitor debe ser >= 1 (índice de mss), recibido {self.monitor}")
         if self.players != "auto" and not (isinstance(self.players, int) and 1 <= self.players <= 4):
@@ -141,9 +145,35 @@ def _parse_players(raw: Any) -> int | str:
     return int(raw)
 
 
+def resolve_config_path(path: str | Path = "config.json") -> Path:
+    """Resuelve config.json buscando junto al .exe o en _MEIPASS al correr empaquetado."""
+    candidate = Path(path)
+    if candidate.is_file() or candidate.is_absolute() or not getattr(sys, "frozen", False):
+        return candidate
+
+    exe_candidate = Path(sys.executable).resolve().parent / candidate
+    if exe_candidate.is_file():
+        return exe_candidate
+
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / candidate
+        if bundled.is_file():
+            return bundled
+
+    return exe_candidate
+
+
+def _resolve_runtime_dir(raw: str | Path) -> Path:
+    path = Path(raw)
+    if not path.is_absolute() and getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / path
+    return path
+
+
 def load_config(path: str | Path = "config.json") -> AppConfig:
     """Carga y valida la configuración desde un archivo JSON."""
-    config_path = Path(path)
+    config_path = resolve_config_path(path)
     if not config_path.is_file():
         raise FileNotFoundError(f"No se encontró el archivo de configuración: {config_path}")
 
@@ -155,8 +185,15 @@ def load_config(path: str | Path = "config.json") -> AppConfig:
     if not isinstance(data, dict):
         raise ValueError(f"La raíz de {config_path} debe ser un objeto JSON")
 
+    hotkey_val = str(data.get("hotkey", AppConfig.hotkey))
+    if "search_hotkey" in data:
+        search_hotkey_val = str(data["search_hotkey"]).strip()
+    else:
+        search_hotkey_val = "F8" if hotkey_val.strip().lower() == "f9" else AppConfig.search_hotkey
+
     return AppConfig(
-        hotkey=str(data.get("hotkey", AppConfig.hotkey)),
+        hotkey=hotkey_val,
+        search_hotkey=search_hotkey_val,
         monitor=int(data.get("monitor", AppConfig.monitor)),
         players=_parse_players(data.get("players", AppConfig.players)),
         language=str(data.get("language", AppConfig.language)),
@@ -171,7 +208,7 @@ def load_config(path: str | Path = "config.json") -> AppConfig:
         market=_build_section(MarketConfig, data.get("market")),
         overlay=_build_section(OverlayConfig, data.get("overlay")),
         auto_detect=_build_section(AutoDetectConfig, data.get("auto_detect")),
-        captures_dir=Path(data.get("captures_dir", "captures")),
-        cache_dir=Path(data.get("cache_dir", "cache")),
+        captures_dir=_resolve_runtime_dir(data.get("captures_dir", "captures")),
+        cache_dir=_resolve_runtime_dir(data.get("cache_dir", "cache")),
         max_captures=int(data.get("max_captures", AppConfig.max_captures)),
     )

@@ -1,5 +1,6 @@
 {
   "hotkey": "F10",
+  "search_hotkey": "F9",
   "monitor": 1,
   "players": "auto",
   "language": "auto",

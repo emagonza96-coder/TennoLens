@@ -31,6 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", default="config.json", help="Ruta al config.json")
     parser.add_argument("--full", action="store_true", help="Guarda la pantalla completa del monitor.")
     parser.add_argument("--hotkey", help="Sobrescribe el atajo configurado (ej. F10, Ctrl+F12).")
+    parser.add_argument(
+        "--search-hotkey",
+        help="Sobrescribe el atajo del buscador flotante (ej. F9, Ctrl+F9 o '' para desactivar).",
+    )
     parser.add_argument("--monitor", type=int, help="Sobrescribe el índice del monitor (1 = principal).")
     parser.add_argument("--players", help="Número de jugadores/cartas (auto o 1..4).")
     parser.add_argument("--language", choices=("auto", "es", "en"), help="Idioma del OCR y catálogo.")
@@ -75,6 +79,9 @@ def _apply_overrides(cfg: AppConfig, args: argparse.Namespace) -> AppConfig:
     return replace(
         cfg,
         hotkey=args.hotkey if args.hotkey is not None else cfg.hotkey,
+        search_hotkey=(
+            args.search_hotkey.strip() if args.search_hotkey is not None else cfg.search_hotkey
+        ),
         monitor=args.monitor if args.monitor is not None else cfg.monitor,
         players=players,
         language=args.language if args.language is not None else cfg.language,
@@ -146,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cfg = _apply_overrides(load_config(args.config), args)
         _, _, hotkey_label = parse_hotkey(cfg.hotkey)
+        search_label = parse_hotkey(cfg.search_hotkey)[2] if cfg.search_hotkey else "desactivado"
     except (FileNotFoundError, ValueError) as exc:
         print(f"Error de configuración: {exc}", file=sys.stderr)
         return 2
@@ -237,6 +245,14 @@ def main(argv: list[str] | None = None) -> int:
     scan_lock = threading.Lock()
     stop_event = threading.Event()
     overlay: PriceOverlay | None = None
+    suggest_fn = lambda q: complete_price_query(
+        q, scan_pipeline._ensure_matcher(), language=cfg.language
+    )
+
+    def submit_overlay_search(query: str) -> None:
+        feat = registry.get("price")
+        if feat is not None:
+            feat.run(query.split())
 
     if not args.no_overlay:
         try:
@@ -249,6 +265,8 @@ def main(argv: list[str] | None = None) -> int:
             corner=cfg.overlay.corner,
             seconds=cfg.overlay.seconds,
             price_mode=cfg.market.price_mode,
+            suggest_fn=suggest_fn,
+            on_search_submit=submit_overlay_search,
         )
 
     def execute_scan(source: str, detected_players: int | None = None) -> None:
@@ -312,14 +330,21 @@ def main(argv: list[str] | None = None) -> int:
 
     auto_desc = f"{cfg.auto_detect.poll_hz:g}Hz, cooldown {cfg.auto_detect.cooldown_s:g}s" if detector else "desactivado"
     mode_desc = f"Overlay ({cfg.overlay.corner}, {cfg.overlay.seconds}s)" if overlay else "Solo consola"
+    search_desc = search_label if overlay is not None else "solo consola"
     print(
         f"RelicScanner listo | Monitor: {cfg.monitor} | Jugadores: {cfg.players} | "
-        f"{mode_desc} | Auto: {auto_desc} | OCR: {ocr_engine.name} | Atajo: {hotkey_label}"
+        f"{mode_desc} | Auto: {auto_desc} | OCR: {ocr_engine.name} | "
+        f"Escanear: {hotkey_label} | Buscar: {search_desc}"
     )
     if console_enabled:
-        print(f"Comandos: price <nombre> (Tab autocompleta), scan, help, quit | Respaldo {hotkey_label} activo.")
+        print(
+            f"Atajos: {hotkey_label} (escanear), {search_desc} (buscador flotante) | "
+            "Consola: price <nombre> (Tab autocompleta), scan, help, quit."
+        )
     else:
-        print(f"Detección automática activa y respaldo con {hotkey_label} (Ctrl+C para salir).")
+        print(
+            f"Detección automática activa | Escanear: {hotkey_label} | Buscar: {search_desc} (Ctrl+C para salir)."
+        )
 
     detector_thread: threading.Thread | None = None
     if detector is not None:
@@ -372,8 +397,11 @@ def main(argv: list[str] | None = None) -> int:
     worker_error_ov: list[str] = []
 
     def hotkey_worker() -> None:
+        bindings: list[tuple[str, object]] = [(cfg.hotkey, on_hotkey_trigger)]
+        if cfg.search_hotkey:
+            bindings.append((cfg.search_hotkey, overlay.open_search))
         try:
-            HotKeyListener().run(cfg.hotkey, on_hotkey_trigger, stop_event=stop_event)
+            HotKeyListener().run_multi(bindings, stop_event=stop_event)  # type: ignore[arg-type]
         except RuntimeError as exc:
             worker_error_ov.append(str(exc))
             overlay.close()

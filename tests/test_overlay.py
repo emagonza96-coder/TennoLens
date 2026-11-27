@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import sys
 import threading
+import time
 
 import pytest
 
@@ -98,14 +99,18 @@ def test_format_overlay_rows_highlights_best_and_marks_uncertain() -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Verifica estilos Win32 de ventana en Windows")
 def test_price_overlay_applies_noactivate_styles_and_autohides() -> None:
+    submitted_queries: list[str] = []
     overlay = PriceOverlay(
         monitor_rect={"left": 0, "top": 0, "width": 1920, "height": 1080},
         corner="top-right",
         seconds=1,
         auto_exit_on_hide=True,
+        suggest_fn=lambda q: ["Plano de Chasis De Lavos Prime"] if "lav" in q.lower() else [],
+        on_search_submit=submitted_queries.append,
     )
     observed_styles: list[int] = []
     observed_geom: list[tuple[int, int, int, int]] = []
+    search_opened: list[bool] = []
 
     hydroid = CatalogItem("hydroid_prime_blueprint", "Hydroid Prime Blueprint", "Plano de Hydroid Prime")
 
@@ -121,6 +126,22 @@ def test_price_overlay_applies_noactivate_styles_and_autohides() -> None:
         ]
 
     orig_render = overlay._render_rows
+    orig_toggle = overlay._toggle_search_window
+
+    def inspect_toggle_search() -> None:
+        orig_toggle()
+        win = overlay._search_win
+        search_opened.append(win is not None and bool(win.winfo_exists()))
+        if win is not None:
+            win.update()
+            entry = win.winfo_children()[0].winfo_children()[1]
+            entry.focus_set()
+            entry.insert(0, "lav chas")
+            entry.event_generate("<KeyRelease>", keysym="s")
+            win.update()
+            assert overlay._search_suggestions == ["Plano de Chasis De Lavos Prime"]
+            entry.event_generate("<Return>")
+            win.update()
 
     def inspect_after_render(rows: list) -> None:
         orig_render(rows)
@@ -139,10 +160,13 @@ def test_price_overlay_applies_noactivate_styles_and_autohides() -> None:
                     overlay._root.winfo_height(),
                 )
             )
+            if len(observed_styles) == 1:
+                overlay._root.after(40, overlay.open_search)
+                overlay._root.after(180, lambda: overlay.post_results(make_slots(4)))
 
     overlay._render_rows = inspect_after_render  # type: ignore[method-assign]
+    overlay._toggle_search_window = inspect_toggle_search  # type: ignore[method-assign]
     threading.Timer(0.15, lambda: overlay.post_results(make_slots(1))).start()
-    threading.Timer(0.45, lambda: overlay.post_results(make_slots(4))).start()
     overlay.run()
 
     assert len(observed_styles) == 2
@@ -150,3 +174,9 @@ def test_price_overlay_applies_noactivate_styles_and_autohides() -> None:
     assert all((s & required) == required for s in observed_styles)
     assert observed_geom[0][0] > 1400 and observed_geom[0][1] == 24
     assert observed_geom[1][0] == 478 and observed_geom[1][1] == 567 and observed_geom[1][2] == 964
+    assert search_opened == [True]
+    for _ in range(20):
+        if submitted_queries:
+            break
+        time.sleep(0.01)
+    assert submitted_queries == ["Plano de Chasis De Lavos Prime"]

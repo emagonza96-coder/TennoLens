@@ -6,7 +6,9 @@ import ctypes
 import queue
 import re
 import sys
+import threading
 import tkinter as tk
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -249,6 +251,8 @@ class PriceOverlay:
         price_mode: str = "realistic",
         alpha: float = 0.92,
         auto_exit_on_hide: bool = False,
+        suggest_fn: Callable[[str], list[str]] | None = None,
+        on_search_submit: Callable[[str], None] | None = None,
     ) -> None:
         self.monitor_rect = monitor_rect or {"left": 0, "top": 0, "width": 1920, "height": 1080}
         self.corner = corner
@@ -256,17 +260,26 @@ class PriceOverlay:
         self.price_mode = price_mode
         self.alpha = alpha
         self.auto_exit_on_hide = auto_exit_on_hide
+        self._suggest_fn = suggest_fn
+        self._on_search_submit = on_search_submit
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._root: tk.Tk | None = None
         self._container: tk.Frame | None = None
         self._hide_after_id: str | None = None
         self._poll_after_id: str | None = None
+        self._search_win: tk.Toplevel | None = None
+        self._search_suggestions: list[str] = []
+        self._search_selected: int = -1
         self._interrupted = False
 
     def post_results(self, slots: list[SlotScanResult]) -> None:
         """Encola resultados de un hilo trabajador para mostrarlos en pantalla."""
         rows = format_overlay_rows(slots, price_mode=self.price_mode)
         self._queue.put(("rows", rows))
+
+    def open_search(self) -> None:
+        """Abre o alterna la barra flotante de búsqueda manual desde cualquier hilo."""
+        self._queue.put(("toggle_search", None))
 
     def close(self) -> None:
         """Solicita el cierre limpio del overlay desde cualquier hilo."""
@@ -443,6 +456,159 @@ class PriceOverlay:
             self._root.after_cancel(self._hide_after_id)
         self._hide_after_id = self._root.after(self.seconds * 1000, self._hide)
 
+    def _close_search_window(self) -> None:
+        win = self._search_win
+        self._search_win = None
+        self._search_suggestions = []
+        self._search_selected = -1
+        if win is not None:
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+
+    def _toggle_search_window(self) -> None:
+        if self._root is None:
+            return
+        if self._search_win is not None:
+            try:
+                if self._search_win.winfo_exists():
+                    self._close_search_window()
+                    return
+            except tk.TclError:
+                self._search_win = None
+
+        win = tk.Toplevel(self._root)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-alpha", 0.96)
+        win.configure(bg=self._BEST)
+        self._search_win = win
+        self._search_suggestions = []
+        self._search_selected = -1
+
+        panel = tk.Frame(win, bg=self._BG, padx=12, pady=10)
+        panel.pack(fill="both", expand=True, padx=1, pady=1)
+
+        tk.Label(
+            panel,
+            text="Buscar ítem (ES/EN) · Tab completa · Enter consulta · Esc cierra",
+            bg=self._BG,
+            fg=self._BEST,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 6))
+
+        entry = tk.Entry(
+            panel,
+            bg=self._CARD_BG,
+            fg=self._TEXT,
+            insertbackground=self._BEST,
+            relief="flat",
+            font=("Segoe UI", 11),
+            bd=6,
+        )
+        entry.pack(fill="x")
+
+        sugg_frame = tk.Frame(panel, bg=self._BG)
+        sugg_frame.pack(fill="x", pady=(6, 0))
+
+        def position_search() -> None:
+            win.update_idletasks()
+            width = 430
+            req_h = max(72, win.winfo_reqheight())
+            mon_left = int(self.monitor_rect["left"])
+            mon_top = int(self.monitor_rect["top"])
+            mon_w = int(self.monitor_rect["width"])
+            x = mon_left + max(0, (mon_w - width) // 2)
+            y = mon_top + 48
+            win.geometry(f"{width}x{req_h}+{x}+{y}")
+
+        def submit_query(raw_text: str) -> None:
+            query = raw_text.strip()
+            self._close_search_window()
+            if query and self._on_search_submit is not None:
+                threading.Thread(
+                    target=self._on_search_submit,
+                    args=(query,),
+                    daemon=True,
+                ).start()
+
+        def render_suggestions() -> None:
+            for child in sugg_frame.winfo_children():
+                child.destroy()
+            for idx, name in enumerate(self._search_suggestions):
+                selected = idx == self._search_selected
+                lbl = tk.Label(
+                    sugg_frame,
+                    text=f"{idx + 1}. {name}",
+                    bg=self._CARD_BG if selected else self._BG,
+                    fg=self._BEST if selected else self._TEXT,
+                    font=("Segoe UI", 10, "bold" if selected else "normal"),
+                    anchor="w",
+                    padx=8,
+                    pady=3,
+                    cursor="hand2",
+                )
+                lbl.pack(fill="x", pady=1)
+                lbl.bind("<Button-1>", lambda _e, chosen=name: submit_query(chosen))
+            position_search()
+
+        def refresh_suggestions(_event: tk.Event[Any] | None = None) -> None:
+            if _event is not None and _event.keysym in {"Up", "Down", "Tab", "Return", "Escape"}:
+                return
+            query = entry.get().strip()
+            if not query or self._suggest_fn is None:
+                self._search_suggestions = []
+                self._search_selected = -1
+            else:
+                self._search_suggestions = self._suggest_fn(query)[:5]
+                self._search_selected = 0 if self._search_suggestions else -1
+            render_suggestions()
+
+        def on_tab(_event: tk.Event[Any]) -> str:
+            if self._search_suggestions:
+                idx = self._search_selected if 0 <= self._search_selected < len(self._search_suggestions) else 0
+                entry.delete(0, tk.END)
+                entry.insert(0, self._search_suggestions[idx])
+                entry.icursor(tk.END)
+            return "break"
+
+        def on_move(delta: int) -> str:
+            if self._search_suggestions:
+                total = len(self._search_suggestions)
+                self._search_selected = (self._search_selected + delta) % total
+                render_suggestions()
+            return "break"
+
+        def on_return(_event: tk.Event[Any]) -> str:
+            if 0 <= self._search_selected < len(self._search_suggestions):
+                submit_query(self._search_suggestions[self._search_selected])
+            else:
+                submit_query(entry.get())
+            return "break"
+
+        entry.bind("<KeyRelease>", refresh_suggestions)
+        entry.bind("<Tab>", on_tab)
+        entry.bind("<Down>", lambda _e: on_move(1))
+        entry.bind("<Up>", lambda _e: on_move(-1))
+        entry.bind("<Return>", on_return)
+        entry.bind("<Escape>", lambda _e: (self._close_search_window(), "break")[1])
+        win.bind("<Escape>", lambda _e: (self._close_search_window(), "break")[1])
+
+        position_search()
+        win.deiconify()
+        win.lift()
+        if sys.platform == "win32":
+            try:
+                hwnd = int(ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id())
+                ctypes.windll.user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+        win.focus_force()
+        entry.focus_set()
+
     def _poll_queue(self) -> None:
         if self._root is None:
             return
@@ -451,10 +617,13 @@ class PriceOverlay:
             while True:
                 kind, payload = self._queue.get_nowait()
                 if kind == "close":
+                    self._close_search_window()
                     self._root.quit()
                     return
                 if kind == "rows":
                     self._render_rows(payload)
+                elif kind == "toggle_search":
+                    self._toggle_search_window()
         except queue.Empty:
             pass
         self._poll_after_id = self._root.after(50, self._poll_queue)
