@@ -1,0 +1,31 @@
+{
+  "hotkey": "F10",
+  "monitor": 1,
+  "players": "auto",
+  "language": "auto",
+  "max_captures": 20,
+  "region": {
+    "left": 0.245,
+    "top": 0.370,
+    "right": 0.755,
+    "bottom": 0.431
+  },
+  "ocr_engine": "auto",
+  "thresholds": {
+    "accept": 0.85,
+    "uncertain": 0.60
+  },
+  "market": {
+    "platform": "pc",
+    "cache_ttl_s": 180
+  },
+  "overlay": {
+    "corner": "top-right",
+    "seconds": 8
+  },
+  "auto_detect": {
+    "enabled": true,
+    "poll_hz": 4,
+    "cooldown_s": 15
+  }
+}

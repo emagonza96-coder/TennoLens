@@ -1,0 +1,68 @@
+"""Pruebas unitarias para carga y validación de config.json."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from relicscanner.core.config import RegionConfig, load_config
+from relicscanner.core.features import FeatureRegistry
+
+
+def test_load_default_project_config() -> None:
+    cfg = load_config(Path("config.json"))
+    assert cfg.hotkey == "F10"
+    assert cfg.monitor == 1
+    assert cfg.language == "auto"
+    assert cfg.region == RegionConfig(left=0.245, top=0.370, right=0.755, bottom=0.431)
+    assert cfg.thresholds.accept == pytest.approx(0.85)
+    assert cfg.thresholds.uncertain == pytest.approx(0.60)
+
+
+def test_load_partial_config_uses_defaults(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "partial.json"
+    cfg_file.write_text(json.dumps({"hotkey": "F9", "monitor": 2}), encoding="utf-8")
+
+    cfg = load_config(cfg_file)
+    assert cfg.hotkey == "F9"
+    assert cfg.monitor == 2
+    assert cfg.region.left == pytest.approx(0.245)
+
+
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        {"monitor": 0},
+        {"hotkey": "   "},
+        {"region": {"left": 0.8, "top": 0.2, "right": 0.5, "bottom": 0.4}},
+        {"region": {"left": 0.1, "top": 0.7, "right": 0.5, "bottom": 0.6}},
+        {"thresholds": {"accept": 0.5, "uncertain": 0.7}},
+    ],
+)
+def test_invalid_config_values_raise(tmp_path: Path, bad_payload: dict) -> None:
+    cfg_file = tmp_path / "bad.json"
+    cfg_file.write_text(json.dumps(bad_payload), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        load_config(cfg_file)
+
+
+def test_missing_config_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_config(tmp_path / "no_existe.json")
+
+
+def test_feature_registry_register_and_lookup() -> None:
+    class DummyFeature:
+        name = "Price"
+        description = "Consulta manual"
+
+        def run(self, args: list[str]) -> None:
+            return None
+
+    reg = FeatureRegistry()
+    reg.register(DummyFeature())
+    assert reg.list_names() == ["price"]
+    assert reg.get("PRICE") is not None
