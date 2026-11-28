@@ -1,14 +1,19 @@
 ; Script de Inno Setup para generar RelicScanner-Setup-Beta.exe
 [Setup]
+AppId={{9F3B2E1A-4C7D-4A8E-B512-3D6E8F9A1C2B}
 AppName=RelicScanner (Beta)
-AppVersion=0.1.0-beta
+AppVersion=0.2.0-beta
 AppPublisher=RelicScanner
 DefaultDirName={autopf}\RelicScanner
 DefaultGroupName=RelicScanner
 OutputDir=..\dist
 OutputBaseFilename=RelicScanner-Setup-Beta
 SetupIconFile=..\assets\relicscanner.ico
+Uninstallable=yes
+UninstallDisplayName=RelicScanner (Beta)
 UninstallDisplayIcon={app}\RelicScanner.exe
+CloseApplications=yes
+CloseApplicationsFilter=*.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -30,3 +35,9 @@ Name: "{autodesktop}\RelicScanner"; Filename: "{app}\RelicScanner.exe"; Tasks: d
 
 [Run]
 Filename: "{app}\RelicScanner.exe"; Description: "Abrir RelicScanner"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\cache"
+Type: filesandordirs; Name: "{app}\captures"
+Type: files; Name: "{app}\config.json"
+Type: files; Name: "{app}\*.log"
