@@ -13,12 +13,9 @@ from PIL import Image
 
 from relicscanner.capture.screen import enable_dpi_awareness
 from relicscanner.core.config import RegionConfig
+from relicscanner.layout.slots import compute_card_row_geometry
 
 FOOTER_REGION = RegionConfig(left=0.245, top=0.435, right=0.755, bottom=0.449)
-
-_REF_SCREEN_WIDTH = 1920.0
-_REF_CARD_WIDTH = 238.0
-_REF_CARD_GAP = 4.0
 
 
 def _card_footer_metrics(
@@ -65,15 +62,11 @@ def detect_reward_cards_from_footer(
         return None
 
     screen_width = w / (region.right - region.left)
-    scale = screen_width / _REF_SCREEN_WIDTH
-    card_w = _REF_CARD_WIDTH * scale
-    gap = _REF_CARD_GAP * scale
-    step = card_w + gap
     crop_left_x = screen_width * region.left
 
     for count in (4, 3, 2):
-        total_w = count * card_w + (count - 1) * gap
-        start_x = (screen_width - total_w) / 2.0
+        card_w, gap, start_x, _ = compute_card_row_geometry(screen_width, count)
+        step = card_w + gap
         all_match = True
         for idx in range(count):
             cx_l = start_x + idx * step - crop_left_x

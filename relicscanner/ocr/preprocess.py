@@ -56,11 +56,6 @@ def isolate_local_contrast(image: Image.Image) -> Image.Image:
     return Image.fromarray(gray, mode="L").convert("RGB")
 
 
-def isolate_cream_text(image: Image.Image) -> Image.Image:
-    """Alias compatible hacia el extractor adaptable por color de tema."""
-    return isolate_theme_text(image)
-
-
 def _scale_and_pad(image: Image.Image, scale: int, pad_px: int, bg: tuple[int, int, int]) -> Image.Image:
     work = image
     if scale > 1:
@@ -78,7 +73,7 @@ def preprocess_slot(
     target_rgb: tuple[float, float, float] | None = None,
 ) -> Image.Image:
     """Prepara una ranura para OCR según la estrategia pedida."""
-    if mode in {"auto", "theme", "cream"}:
+    if mode in {"auto", "theme"}:
         work = isolate_theme_text(image, target_rgb=target_rgb)
         return _scale_and_pad(work, scale=scale, pad_px=pad_px, bg=(255, 255, 255))
     if mode == "local":

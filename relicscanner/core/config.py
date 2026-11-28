@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -145,11 +147,38 @@ def _parse_players(raw: Any) -> int | str:
     return int(raw)
 
 
+def _is_dir_writable(directory: Path) -> bool:
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=directory, prefix=".rw_", delete=True):
+            return True
+    except OSError:
+        return False
+
+
+def get_runtime_base_dir() -> Path:
+    """Devuelve carpeta base escribible (junto al .exe si es portátil, o AppData Local si no)."""
+    if not getattr(sys, "frozen", False):
+        return Path.cwd()
+    exe_dir = Path(sys.executable).resolve().parent
+    if _is_dir_writable(exe_dir):
+        return exe_dir
+    local_app = os.environ.get("LOCALAPPDATA")
+    base = Path(local_app) if local_app else Path.home() / "AppData" / "Local"
+    app_dir = base / "RelicScanner"
+    app_dir.mkdir(parents=True, exist_ok=True)
+    return app_dir
+
+
 def resolve_config_path(path: str | Path = "config.json") -> Path:
-    """Resuelve config.json buscando junto al .exe o en _MEIPASS al correr empaquetado."""
+    """Resuelve config.json buscando en cwd, base escribible, junto al .exe o en _MEIPASS."""
     candidate = Path(path)
     if candidate.is_file() or candidate.is_absolute() or not getattr(sys, "frozen", False):
         return candidate
+
+    runtime_candidate = get_runtime_base_dir() / candidate
+    if runtime_candidate.is_file():
+        return runtime_candidate
 
     exe_candidate = Path(sys.executable).resolve().parent / candidate
     if exe_candidate.is_file():
@@ -161,14 +190,106 @@ def resolve_config_path(path: str | Path = "config.json") -> Path:
         if bundled.is_file():
             return bundled
 
-    return exe_candidate
+    return runtime_candidate
 
 
 def _resolve_runtime_dir(raw: str | Path) -> Path:
     path = Path(raw)
     if not path.is_absolute() and getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / path
+        return get_runtime_base_dir() / path
     return path
+
+
+def config_to_dict(cfg: AppConfig, base_dir: Path | None = None) -> dict[str, Any]:
+    """Serializa AppConfig a un diccionario JSON limpio y editable."""
+    base = base_dir or (get_runtime_base_dir() if getattr(sys, "frozen", False) else Path.cwd())
+
+    def _rel_or_str(p: Path) -> str:
+        try:
+            return str(p.relative_to(base))
+        except ValueError:
+            return str(p)
+
+    return {
+        "hotkey": cfg.hotkey,
+        "search_hotkey": cfg.search_hotkey,
+        "monitor": cfg.monitor,
+        "players": cfg.players,
+        "language": cfg.language,
+        "max_captures": cfg.max_captures,
+        "region": {
+            "left": cfg.region.left,
+            "top": cfg.region.top,
+            "right": cfg.region.right,
+            "bottom": cfg.region.bottom,
+        },
+        "solo_region": {
+            "left": cfg.solo_region.left,
+            "top": cfg.solo_region.top,
+            "right": cfg.solo_region.right,
+            "bottom": cfg.solo_region.bottom,
+        },
+        "ocr_engine": cfg.ocr_engine,
+        "thresholds": {
+            "accept": cfg.thresholds.accept,
+            "uncertain": cfg.thresholds.uncertain,
+        },
+        "market": {
+            "platform": cfg.market.platform,
+            "cache_ttl_s": cfg.market.cache_ttl_s,
+            "stats_ttl_s": cfg.market.stats_ttl_s,
+            "crossplay": cfg.market.crossplay,
+            "price_mode": cfg.market.price_mode,
+        },
+        "overlay": {
+            "corner": cfg.overlay.corner,
+            "seconds": cfg.overlay.seconds,
+        },
+        "auto_detect": {
+            "enabled": cfg.auto_detect.enabled,
+            "poll_hz": cfg.auto_detect.poll_hz,
+            "cooldown_s": cfg.auto_detect.cooldown_s,
+            "consecutive_hits": cfg.auto_detect.consecutive_hits,
+            "settle_delay_s": cfg.auto_detect.settle_delay_s,
+        },
+        "captures_dir": _rel_or_str(cfg.captures_dir),
+        "cache_dir": _rel_or_str(cfg.cache_dir),
+    }
+
+
+def save_config(cfg: AppConfig, path: str | Path = "config.json") -> Path:
+    """Guarda AppConfig en disco con formato JSON UTF-8."""
+    target = Path(path)
+    if not target.is_absolute() and getattr(sys, "frozen", False):
+        target = get_runtime_base_dir() / target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(config_to_dict(cfg, base_dir=target.resolve().parent), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+def load_or_create_config(path: str | Path = "config.json") -> tuple[AppConfig, Path]:
+    """Carga la configuración o crea una por defecto si aún no existe."""
+    resolved = resolve_config_path(path)
+    if resolved.is_file():
+        cfg = load_config(resolved)
+        # Si venía de _MEIPASS o exe read-only, asegúrate de tener copia escribible para guardar ajustes
+        target = Path(path)
+        if not target.is_absolute() and getattr(sys, "frozen", False):
+            target = get_runtime_base_dir() / target
+            if not target.is_file():
+                save_config(cfg, target)
+            return cfg, target
+        return cfg, resolved
+
+    default_cfg = AppConfig(
+        captures_dir=_resolve_runtime_dir("captures"),
+        cache_dir=_resolve_runtime_dir("cache"),
+    )
+    saved_path = save_config(default_cfg, path)
+    return load_config(saved_path), saved_path
 
 
 def load_config(path: str | Path = "config.json") -> AppConfig:

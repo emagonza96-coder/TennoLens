@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from relicscanner.capture.hotkey import MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, parse_hotkey
+from relicscanner.capture.hotkey import HotKeyListener, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, parse_hotkey
 
 
 def test_parse_single_function_key() -> None:
@@ -25,3 +25,7 @@ def test_parse_hotkey_with_modifiers() -> None:
 def test_parse_invalid_hotkey_raises(bad_spec: str) -> None:
     with pytest.raises(ValueError):
         parse_hotkey(bad_spec)
+
+
+def test_run_multi_empty_bindings_returns() -> None:
+    HotKeyListener().run_multi([])

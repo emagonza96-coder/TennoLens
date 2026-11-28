@@ -1,11 +1,9 @@
 """Motores OCR, fábrica de selección y utilidades de preprocesado."""
 
 from relicscanner.ocr.base import OcrEngine, OcrResult
-from relicscanner.ocr.easy_ import EasyOcrEngine
 from relicscanner.ocr.preprocess import (
     build_slot_candidates,
     estimate_text_color,
-    isolate_cream_text,
     isolate_local_contrast,
     isolate_theme_text,
     join_ocr_lines,
@@ -22,8 +20,6 @@ def create_ocr_engine(name: str = "auto") -> OcrEngine:
         return WindowsOcrEngine()
     if key == "rapidocr":
         return RapidOcrEngine()
-    if key == "easyocr":
-        return EasyOcrEngine()
     if key == "auto":
         try:
             engine = WindowsOcrEngine()
@@ -36,7 +32,6 @@ def create_ocr_engine(name: str = "auto") -> OcrEngine:
 
 
 __all__ = [
-    "EasyOcrEngine",
     "OcrEngine",
     "OcrResult",
     "RapidOcrEngine",
@@ -44,7 +39,6 @@ __all__ = [
     "build_slot_candidates",
     "create_ocr_engine",
     "estimate_text_color",
-    "isolate_cream_text",
     "isolate_local_contrast",
     "isolate_theme_text",
     "join_ocr_lines",

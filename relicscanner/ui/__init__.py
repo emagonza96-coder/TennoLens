@@ -1,5 +1,6 @@
-"""Módulo de interfaz de usuario: overlay flotante y consola."""
+"""Módulo de interfaz de usuario: ventana principal, overlay y consola."""
 
+from relicscanner.ui.app_window import RelicScannerApp
 from relicscanner.ui.console import (
     ConsoleUI,
     PriceFeature,
@@ -16,18 +17,27 @@ from relicscanner.ui.overlay import (
     compute_overlay_position,
     format_overlay_rows,
 )
+from relicscanner.ui.search_popup import SearchPopup
+from relicscanner.ui.settings_dialog import format_tk_keysym_to_hotkey, open_settings_dialog
+from relicscanner.ui.theme import create_relic_icon_image, ensure_ico_file
 
 __all__ = [
     "ConsoleUI",
     "OverlayRow",
     "PriceFeature",
     "PriceOverlay",
+    "RelicScannerApp",
     "ScanFeature",
+    "SearchPopup",
     "abbreviate_item_name",
     "apply_overlay_window_styles",
     "complete_price_query",
     "compute_cards_overlay_geometry",
     "compute_overlay_position",
+    "create_relic_icon_image",
+    "ensure_ico_file",
     "format_console_slot",
     "format_overlay_rows",
+    "format_tk_keysym_to_hotkey",
+    "open_settings_dialog",
 ]

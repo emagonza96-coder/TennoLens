@@ -17,7 +17,7 @@ class OcrResult:
 
 
 class OcrEngine(ABC):
-    """Interfaz común que implementan winocr_, rapid_ o easy_."""
+    """Interfaz común que implementan winocr_ y rapid_."""
 
     name: str = "base"
     is_language_specific: bool = False

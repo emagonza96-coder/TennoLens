@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from relicscanner.core.config import RegionConfig, load_config
+from relicscanner.core.config import AppConfig, RegionConfig, load_config, load_or_create_config, save_config
 from relicscanner.core.features import FeatureRegistry
 
 
@@ -87,3 +87,20 @@ def test_frozen_config_resolves_paths_relative_to_exe(
     assert cfg.hotkey == "F11"
     assert cfg.captures_dir == exe_dir / "captures"
     assert cfg.cache_dir == exe_dir / "cache"
+
+
+def test_load_or_create_and_save_config_roundtrip(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "nuevo_config.json"
+    cfg, created_path = load_or_create_config(cfg_path)
+    assert created_path == cfg_path
+    assert cfg_path.is_file()
+    assert cfg.hotkey == "F10"
+    assert cfg.search_hotkey == "F9"
+
+    updated = AppConfig(hotkey="F8", search_hotkey="F7", language="es", players=3)
+    save_config(updated, cfg_path)
+    reloaded = load_config(cfg_path)
+    assert reloaded.hotkey == "F8"
+    assert reloaded.search_hotkey == "F7"
+    assert reloaded.language == "es"
+    assert reloaded.players == 3

@@ -1,9 +1,22 @@
+# Entorno y Python
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
+
+# Datos de ejecución y empaquetado
 captures/
 logs/
 cache/
 build/
 dist/
+
+# Herramientas internas, IDE y sistema
+.agents/
+skills-lock.json
+.vscode/
+Thumbs.db
+.DS_Store
+*.log
+*.tmp

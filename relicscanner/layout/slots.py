@@ -14,9 +14,22 @@ class RegionLike(Protocol):
     right: float
 
 # Geometría medida sobre captura real 1920x1080 (cartas de 238 px, paso 242 px).
-_REF_SCREEN_WIDTH = 1920.0
-_REF_CARD_WIDTH = 238.0
-_REF_CARD_GAP = 4.0
+REF_SCREEN_WIDTH = 1920.0
+REF_CARD_WIDTH = 238.0
+REF_CARD_GAP = 4.0
+
+
+def compute_card_row_geometry(
+    screen_width: float,
+    count: int,
+) -> tuple[float, float, float, float]:
+    """Devuelve (card_w, gap, start_x, total_w) escalados para 'count' cartas centradas."""
+    scale = screen_width / REF_SCREEN_WIDTH
+    card_w = REF_CARD_WIDTH * scale
+    gap = REF_CARD_GAP * scale
+    total_w = count * card_w + (count - 1) * gap
+    start_x = (screen_width - total_w) / 2.0
+    return card_w, gap, start_x, total_w
 
 
 @dataclass(frozen=True)
@@ -56,14 +69,9 @@ def compute_slot_boxes(
     reg_left = region.left if region is not None else 0.245
     reg_right = region.right if region is not None else 0.755
     screen_width = strip_width / (reg_right - reg_left)
-    scale = screen_width / _REF_SCREEN_WIDTH
-
-    card_w = _REF_CARD_WIDTH * scale
-    gap = _REF_CARD_GAP * scale
+    scale = screen_width / REF_SCREEN_WIDTH
+    card_w, gap, start_x, _ = compute_card_row_geometry(screen_width, players)
     step = card_w + gap
-    total_w = players * card_w + (players - 1) * gap
-
-    start_x = (screen_width - total_w) / 2.0
     crop_left_x = screen_width * reg_left
     trim = round(margin_px * scale)
 

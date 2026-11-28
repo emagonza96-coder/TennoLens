@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "relicscanner"
+version = "0.1.0b1"
+description = "Escáner pasivo externo de precios y ducados para recompensas de reliquias en Warframe."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mss>=9.0.1",
+    "Pillow>=9.4.0",
+    "numpy>=1.24.1",
+    "requests>=2.34.0",
+    "winrt-runtime>=3.2.0",
+    "winrt-Windows.Foundation>=3.2.0",
+    "winrt-Windows.Foundation.Collections>=3.2.0",
+    "winrt-Windows.Globalization>=3.2.0",
+    "winrt-Windows.Graphics.Imaging>=3.2.0",
+    "winrt-Windows.Media.Ocr>=3.2.0",
+    "winrt-Windows.Storage.Streams>=3.2.0",
+    "rapidocr-onnxruntime>=1.4.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+build = ["pyinstaller>=6.0.0"]
+
+[project.scripts]
+relicscanner = "relicscanner.main:main"
+
+[project.gui-scripts]
+relicscanner-gui = "relicscanner.main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["relicscanner*"]
