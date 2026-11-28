@@ -4,21 +4,31 @@
   "monitor": 1,
   "players": "auto",
   "language": "auto",
+  "ui_theme": "auto",
   "max_captures": 20,
   "region": {
     "left": 0.245,
-    "top": 0.370,
+    "top": 0.37,
     "right": 0.755,
     "bottom": 0.431
+  },
+  "solo_region": {
+    "left": 0.479,
+    "top": 0.685,
+    "right": 0.948,
+    "bottom": 0.733
   },
   "ocr_engine": "auto",
   "thresholds": {
     "accept": 0.85,
-    "uncertain": 0.60
+    "uncertain": 0.6
   },
   "market": {
     "platform": "pc",
-    "cache_ttl_s": 180
+    "cache_ttl_s": 180,
+    "stats_ttl_s": 1800,
+    "crossplay": true,
+    "price_mode": "realistic"
   },
   "overlay": {
     "corner": "top-right",
@@ -27,6 +37,10 @@
   "auto_detect": {
     "enabled": true,
     "poll_hz": 4,
-    "cooldown_s": 15
-  }
+    "cooldown_s": 15,
+    "consecutive_hits": 2,
+    "settle_delay_s": 0.2
+  },
+  "captures_dir": "captures",
+  "cache_dir": "cache"
 }

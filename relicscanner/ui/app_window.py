@@ -1,4 +1,4 @@
-"""Ventana principal de escritorio (tablero, buscador e historial)."""
+"""Ventana principal de escritorio rediseñada con pestañas Panel y Configuración."""
 
 from __future__ import annotations
 
@@ -18,15 +18,18 @@ from PIL import Image
 from relicscanner.capture.screen import enable_dpi_awareness
 from relicscanner.core.config import AppConfig, RegionConfig
 from relicscanner.core.pipeline import SlotScanResult
+from relicscanner.ocr.preprocess import WARFRAME_UI_THEMES
 from relicscanner.ui import theme
 from relicscanner.ui.console import format_console_slot
-from relicscanner.ui.overlay import PriceOverlay
-from relicscanner.ui.settings_dialog import format_tk_keysym_to_hotkey, open_settings_dialog
+from relicscanner.ui.overlay import OverlayRow, PriceOverlay, format_overlay_rows
+from relicscanner.ui.settings_dialog import SettingsForm, format_tk_keysym_to_hotkey
 from relicscanner.ui.theme import create_relic_icon_image, ensure_ico_file
+
+_SEARCH_PLACEHOLDER = "Buscar parte Prime, plano o mod (ej. lav chas, hydroid)..."
 
 
 class RelicScannerApp:
-    """Interfaz gráfica principal (tablero, buscador, historial y ajustes visuales)."""
+    """Interfaz principal con pestañas Panel y Configuración, tarjetas visuales y tema UI."""
 
     def __init__(
         self,
@@ -40,6 +43,9 @@ class RelicScannerApp:
         on_apply_config: Callable[[AppConfig], None],
         on_capture_preview: Callable[[int, RegionConfig], Image.Image],
         on_quit: Callable[[], None],
+        on_change_ui_theme: Callable[[str], None] | None = None,
+        on_test_overlay: Callable[[], None] | None = None,
+        on_hide_to_tray: Callable[[], None] | None = None,
         icon_path: Path | None = None,
         overlay: PriceOverlay | None = None,
     ) -> None:
@@ -53,31 +59,40 @@ class RelicScannerApp:
         self._on_apply_config = on_apply_config
         self._on_capture_preview = on_capture_preview
         self._on_quit = on_quit
+        self._on_change_ui_theme = on_change_ui_theme
+        self._on_test_overlay = on_test_overlay
+        self._on_hide_to_tray = on_hide_to_tray
         self._icon_path = icon_path
         self.overlay = overlay
 
         self.auto_enabled = config.auto_detect.enabled
+        self.has_tray = False
+        self._notified_tray = False
         self._ui_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._poll_id: str | None = None
-        self._settings_win: tk.Toplevel | None = None
         self._search_suggestions: list[str] = []
+        self._last_slots: list[SlotScanResult] = []
+        self._placeholder_active = True
+        self._active_tab = "panel"
 
         enable_dpi_awareness()
         self.root = tk.Tk()
         self.root.title("RelicScanner (Beta)")
-        self.root.geometry("700x560")
-        self.root.minsize(640, 500)
+        self.root.geometry("760x660")
+        self.root.minsize(680, 580)
         self.root.configure(bg=theme.BG)
         theme.apply_window_icon(self.root, icon_path)
 
         self._status_var = tk.StringVar()
         self._meta_var = tk.StringVar()
-        self._auto_btn_var = tk.StringVar()
+        self._theme_combo_var = tk.StringVar()
+        self._cards_meta_var = tk.StringVar(value="Sin escaneos todavía")
         self._search_var = tk.StringVar()
 
         self._build_ui()
         self._refresh_header()
-        self.root.protocol("WM_DELETE_WINDOW", self.request_quit)
+        self._render_cards([])
+        self.root.protocol("WM_DELETE_WINDOW", self._handle_close_button)
 
     def _build_ui(self) -> None:
         style = ttk.Style()
@@ -85,125 +100,221 @@ class RelicScannerApp:
             style.theme_use("clam")
         except tk.TclError:
             pass
-        style.configure("TCombobox", fieldbackground=theme.CARD_BG, background=theme.CARD_BG, foreground=theme.TEXT)
+        style.configure(
+            "TCombobox",
+            fieldbackground=theme.SURFACE_ALT,
+            background=theme.SURFACE_ALT,
+            foreground=theme.TEXT,
+            arrowcolor=theme.GOLD,
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", theme.SURFACE_ALT)],
+            selectbackground=[("readonly", theme.SURFACE_ACTIVE)],
+            selectforeground=[("readonly", theme.TEXT)],
+        )
 
-        top = tk.Frame(self.root, bg=theme.BG, padx=16, pady=12)
+        # Cabecera principal + estado vivo
+        top = tk.Frame(self.root, bg=theme.SURFACE, padx=18, pady=12)
         top.pack(fill="x")
 
-        title_row = tk.Frame(top, bg=theme.BG)
+        title_row = tk.Frame(top, bg=theme.SURFACE)
         title_row.pack(fill="x")
         tk.Label(
-            title_row,
-            text="RelicScanner",
-            bg=theme.BG,
-            fg=theme.GOLD,
-            font=("Segoe UI", 16, "bold"),
+            title_row, text="RelicScanner", bg=theme.SURFACE, fg=theme.GOLD, font=("Segoe UI", 16, "bold")
         ).pack(side="left")
         tk.Label(
             title_row,
             text="BETA · Pasivo",
-            bg=theme.CARD_BG,
+            bg=theme.SURFACE_ALT,
             fg=theme.MUTED,
             font=("Segoe UI", 8, "bold"),
-            padx=7,
+            padx=8,
             pady=2,
         ).pack(side="left", padx=(8, 0))
 
-        self._pill_lbl = tk.Label(
+        self._pill_btn = tk.Button(
             title_row,
             textvariable=self._status_var,
-            bg=theme.CARD_BG,
+            command=self._toggle_auto_clicked,
+            bg=theme.GREEN_BG,
             fg=theme.GREEN,
+            activebackground=theme.SURFACE_ACTIVE,
+            relief="flat",
             font=("Segoe UI", 9, "bold"),
             padx=10,
-            pady=3,
+            pady=4,
+            cursor="hand2",
         )
-        self._pill_lbl.pack(side="right")
+        self._pill_btn.pack(side="right")
 
         tk.Label(
-            top,
-            textvariable=self._meta_var,
-            bg=theme.BG,
-            fg=theme.MUTED,
-            font=("Segoe UI", 9),
-            anchor="w",
+            top, textvariable=self._meta_var, bg=theme.SURFACE, fg=theme.MUTED, font=("Segoe UI", 9), anchor="w"
         ).pack(fill="x", pady=(4, 0))
 
-        tk.Label(
-            top,
-            text="Consejo: usa Warframe en modo 'Ventana sin bordes' para ver el overlay sobre el juego.",
-            bg=theme.BG,
-            fg=theme.WARN,
-            font=("Segoe UI", 8),
-            anchor="w",
-        ).pack(fill="x", pady=(2, 0))
-
-        actions = tk.Frame(self.root, bg=theme.BG, padx=16, pady=4)
-        actions.pack(fill="x")
-
-        def mk_btn(text: str, cmd: Callable[[], None], accent: bool = False) -> tk.Button:
-            return tk.Button(
-                actions,
-                text=text,
-                command=cmd,
-                bg=theme.GOLD if accent else theme.CARD_BG,
-                fg="#111827" if accent else theme.TEXT,
-                activebackground="#F3D37A" if accent else "#263144",
-                activeforeground="#111827" if accent else theme.TEXT,
+        # Barra de pestañas
+        nav = tk.Frame(self.root, bg=theme.SURFACE, padx=18)
+        nav.pack(fill="x")
+        self._tab_btns: dict[str, tk.Button] = {}
+        for tab_id, label in (("panel", "Panel"), ("settings", "Configuración")):
+            btn = tk.Button(
+                nav,
+                text=label,
+                command=lambda t=tab_id: self._switch_tab(t),
                 relief="flat",
-                font=("Segoe UI", 9, "bold" if accent else "normal"),
-                padx=10,
+                font=("Segoe UI", 10, "bold"),
+                padx=14,
                 pady=6,
                 cursor="hand2",
             )
+            btn.pack(side="left", padx=(0, 6))
+            self._tab_btns[tab_id] = btn
 
-        self._scan_btn = mk_btn("Escanear ahora", self._trigger_scan_async, accent=True)
-        self._scan_btn.pack(side="left", padx=(0, 6))
-        self._popup_btn = mk_btn("Buscador flotante", self._trigger_overlay_search)
-        self._popup_btn.pack(side="left", padx=(0, 6))
-        self._auto_btn = tk.Button(
-            actions,
-            textvariable=self._auto_btn_var,
-            command=self._toggle_auto_clicked,
-            bg=theme.CARD_BG,
+        tk.Label(
+            nav,
+            text="Requiere Warframe en 'Ventana sin bordes'",
+            bg=theme.SURFACE,
+            fg=theme.WARN,
+            font=("Segoe UI", 8),
+        ).pack(side="right", pady=4)
+
+        tk.Frame(self.root, bg=theme.BORDER, height=1).pack(fill="x")
+
+        # Contenedor de pestañas
+        self._pages_wrap = tk.Frame(self.root, bg=theme.BG)
+        self._pages_wrap.pack(fill="both", expand=True)
+
+        self._panel_page = tk.Frame(self._pages_wrap, bg=theme.BG)
+        self._settings_page = tk.Frame(self._pages_wrap, bg=theme.BG)
+        self._build_panel_tab(self._panel_page)
+
+        self._settings_form = SettingsForm(
+            self._settings_page,
+            cfg=self.cfg,
+            monitors=self.monitors,
+            on_capture_preview=self._on_capture_preview,
+            on_save=self._handle_settings_saved,
+        )
+        self._settings_form.pack(fill="both", expand=True)
+
+        self._switch_tab("panel")
+
+        # Pie fijo
+        tk.Frame(self.root, bg=theme.BORDER, height=1).pack(fill="x")
+        footer = tk.Frame(self.root, bg=theme.SURFACE, padx=16, pady=8)
+        footer.pack(fill="x")
+        self._foot_lbl = tk.Label(
+            footer, text="", bg=theme.SURFACE, fg=theme.MUTED, font=("Segoe UI", 8), anchor="w"
+        )
+        self._foot_lbl.pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            footer,
+            text="Ocultar en bandeja",
+            command=self.hide_to_tray,
+            bg=theme.SURFACE_ALT,
             fg=theme.TEXT,
-            activebackground="#263144",
-            activeforeground=theme.TEXT,
+            relief="flat",
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=4,
+            cursor="hand2",
+        ).pack(side="right", padx=(6, 0))
+        tk.Button(
+            footer,
+            text="Salir",
+            command=self.request_quit,
+            bg=theme.DANGER_BG,
+            fg=theme.DANGER_FG,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        ).pack(side="right")
+
+    def _build_panel_tab(self, parent: tk.Frame) -> None:
+        actions = tk.Frame(parent, bg=theme.BG, padx=16, pady=10)
+        actions.pack(fill="x")
+
+        self._scan_btn = tk.Button(
+            actions,
+            text="Escanear",
+            command=self._trigger_scan_async,
+            bg=theme.GOLD,
+            fg="#111827",
+            activebackground="#F3D37A",
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=6,
+            cursor="hand2",
+        )
+        self._scan_btn.pack(side="left", padx=(0, 6))
+
+        self._popup_btn = tk.Button(
+            actions,
+            text="Buscador",
+            command=self._trigger_overlay_search,
+            bg=theme.SURFACE_ALT,
+            fg=theme.TEXT,
             relief="flat",
             font=("Segoe UI", 9),
             padx=10,
             pady=6,
             cursor="hand2",
         )
-        self._auto_btn.pack(side="left", padx=(0, 6))
-        mk_btn("Configuración", self.open_settings_dialog).pack(side="left", padx=(0, 6))
-        mk_btn("Carpeta capturas", self._open_captures_folder).pack(side="left")
+        self._popup_btn.pack(side="left", padx=(0, 6))
 
-        search_box = tk.Frame(self.root, bg=theme.CARD_BG, padx=12, pady=10)
-        search_box.pack(fill="x", padx=16, pady=(8, 6))
+        tk.Button(
+            actions,
+            text="Probar Overlay",
+            command=self._trigger_test_overlay,
+            bg=theme.SURFACE_ALT,
+            fg=theme.GOLD,
+            relief="flat",
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=6,
+            cursor="hand2",
+        ).pack(side="left", padx=(0, 12))
 
+        theme_wrap = tk.Frame(actions, bg=theme.BG)
+        theme_wrap.pack(side="right")
         tk.Label(
-            search_box,
-            text="Buscar precio por nombre (ES/EN, tolera abreviaturas o errores):",
-            bg=theme.CARD_BG,
-            fg=theme.TEXT,
-            font=("Segoe UI", 9, "bold"),
-            anchor="w",
-        ).pack(fill="x", pady=(0, 6))
+            theme_wrap, text="Tema UI:", bg=theme.BG, fg=theme.MUTED, font=("Segoe UI", 8, "bold")
+        ).pack(side="left", padx=(0, 6))
+        theme_labels = [WARFRAME_UI_THEMES[k][0] for k in WARFRAME_UI_THEMES]
+        theme_combo = ttk.Combobox(
+            theme_wrap,
+            textvariable=self._theme_combo_var,
+            values=theme_labels,
+            state="readonly",
+            width=22,
+        )
+        theme_combo.pack(side="left")
+        theme_combo.bind("<<ComboboxSelected>>", self._on_inline_theme_selected)
 
-        s_row = tk.Frame(search_box, bg=theme.CARD_BG)
+        # Buscador rápido integrado
+        search_box = tk.Frame(parent, bg=theme.SURFACE, padx=12, pady=10)
+        search_box.pack(fill="x", padx=16, pady=(0, 8))
+
+        s_row = tk.Frame(search_box, bg=theme.SURFACE)
         s_row.pack(fill="x")
         self._search_entry = tk.Entry(
             s_row,
             textvariable=self._search_var,
             bg=theme.BG,
-            fg=theme.TEXT,
+            fg=theme.MUTED,
             insertbackground=theme.GOLD,
             relief="flat",
-            font=("Segoe UI", 11),
+            font=("Segoe UI", 10),
             bd=6,
         )
         self._search_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self._set_search_placeholder()
+        self._search_entry.bind("<FocusIn>", self._clear_search_placeholder)
+        self._search_entry.bind("<FocusOut>", self._restore_search_placeholder)
         self._search_entry.bind("<KeyRelease>", self._on_search_key)
         self._search_entry.bind("<Return>", self._on_search_submit)
         self._search_entry.bind("<Tab>", self._on_search_tab)
@@ -226,7 +337,7 @@ class RelicScannerApp:
             height=4,
             bg=theme.BG,
             fg=theme.TEXT,
-            selectbackground="#2B394F",
+            selectbackground=theme.SURFACE_ACTIVE,
             selectforeground=theme.GOLD,
             relief="flat",
             font=("Segoe UI", 9),
@@ -235,15 +346,49 @@ class RelicScannerApp:
         self._sugg_list.bind("<Double-Button-1>", self._on_sugg_pick)
         self._sugg_list.bind("<Return>", self._on_sugg_pick)
 
-        hist_hdr = tk.Frame(self.root, bg=theme.BG, padx=16)
-        hist_hdr.pack(fill="x", pady=(6, 2))
+        # Sección visual de tarjetas del último escaneo
+        cards_hdr = tk.Frame(parent, bg=theme.BG, padx=16)
+        cards_hdr.pack(fill="x", pady=(2, 4))
         tk.Label(
-            hist_hdr,
-            text="Resultados recientes",
-            bg=theme.BG,
-            fg=theme.TEXT,
-            font=("Segoe UI", 10, "bold"),
+            cards_hdr, text="Último resultado", bg=theme.BG, fg=theme.TEXT, font=("Segoe UI", 10, "bold")
         ).pack(side="left")
+        tk.Label(
+            cards_hdr, textvariable=self._cards_meta_var, bg=theme.BG, fg=theme.MUTED, font=("Segoe UI", 8)
+        ).pack(side="left", padx=(8, 0))
+
+        self._copy_btn = tk.Button(
+            cards_hdr,
+            text="Copiar resumen",
+            command=self._copy_summary,
+            bg=theme.SURFACE_ALT,
+            fg=theme.TEXT,
+            relief="flat",
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=3,
+            cursor="hand2",
+        )
+        self._copy_btn.pack(side="right")
+
+        self._cards_row = tk.Frame(parent, bg=theme.BG, padx=16)
+        self._cards_row.pack(fill="x", pady=(0, 8))
+
+        # Historial compacto
+        hist_hdr = tk.Frame(parent, bg=theme.BG, padx=16)
+        hist_hdr.pack(fill="x", pady=(2, 2))
+        tk.Label(
+            hist_hdr, text="Historial de sesión", bg=theme.BG, fg=theme.MUTED, font=("Segoe UI", 9, "bold")
+        ).pack(side="left")
+        tk.Button(
+            hist_hdr,
+            text="Abrir capturas",
+            command=self._open_captures_folder,
+            bg=theme.BG,
+            fg=theme.MUTED,
+            relief="flat",
+            font=("Segoe UI", 8),
+            cursor="hand2",
+        ).pack(side="right", padx=(8, 0))
         tk.Button(
             hist_hdr,
             text="Limpiar",
@@ -255,11 +400,11 @@ class RelicScannerApp:
             cursor="hand2",
         ).pack(side="right")
 
-        hist_wrap = tk.Frame(self.root, bg=theme.BORDER, padx=1, pady=1)
+        hist_wrap = tk.Frame(parent, bg=theme.BORDER, padx=1, pady=1)
         hist_wrap.pack(fill="both", expand=True, padx=16, pady=(0, 10))
         self._log_text = tk.Text(
             hist_wrap,
-            bg=theme.CARD_BG,
+            bg=theme.SURFACE,
             fg=theme.TEXT,
             relief="flat",
             font=("Consolas", 9),
@@ -267,72 +412,86 @@ class RelicScannerApp:
             wrap="word",
             padx=10,
             pady=8,
+            height=6,
         )
         self._log_text.pack(fill="both", expand=True)
         self._log_text.tag_configure("header", foreground=theme.GOLD, font=("Consolas", 9, "bold"))
         self._log_text.tag_configure("best", foreground=theme.GREEN, font=("Consolas", 9, "bold"))
         self._log_text.tag_configure("muted", foreground=theme.MUTED)
 
-        footer = tk.Frame(self.root, bg=theme.BG, padx=16, pady=8)
-        footer.pack(fill="x")
-        self._foot_lbl = tk.Label(
-            footer,
-            text="",
-            bg=theme.BG,
-            fg=theme.MUTED,
-            font=("Segoe UI", 8),
-            anchor="w",
-        )
-        self._foot_lbl.pack(side="left", fill="x", expand=True)
+    def _switch_tab(self, tab_id: str) -> None:
+        self._active_tab = tab_id
+        self._panel_page.pack_forget()
+        self._settings_page.pack_forget()
+        if tab_id == "panel":
+            self._panel_page.pack(fill="both", expand=True)
+        else:
+            self._settings_form.load_from_config(self.cfg)
+            self._settings_page.pack(fill="both", expand=True)
 
-        tk.Button(
-            footer,
-            text="Minimizar",
-            command=self.root.iconify,
-            bg=theme.CARD_BG,
-            fg=theme.TEXT,
-            relief="flat",
-            font=("Segoe UI", 8),
-            padx=8,
-            pady=4,
-            cursor="hand2",
-        ).pack(side="right", padx=(6, 0))
-        tk.Button(
-            footer,
-            text="Salir",
-            command=self.request_quit,
-            bg=theme.DANGER_BG,
-            fg=theme.DANGER_FG,
-            relief="flat",
-            font=("Segoe UI", 8, "bold"),
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        ).pack(side="right")
+        for key, btn in self._tab_btns.items():
+            if key == tab_id:
+                btn.configure(bg=theme.BG, fg=theme.GOLD)
+            else:
+                btn.configure(bg=theme.SURFACE, fg=theme.MUTED)
+
+    def _set_search_placeholder(self) -> None:
+        self._placeholder_active = True
+        self._search_var.set(_SEARCH_PLACEHOLDER)
+        self._search_entry.configure(fg=theme.MUTED)
+
+    def _clear_search_placeholder(self, _event: tk.Event[Any] | None = None) -> None:
+        if self._placeholder_active:
+            self._placeholder_active = False
+            self._search_var.set("")
+            self._search_entry.configure(fg=theme.TEXT)
+
+    def _restore_search_placeholder(self, _event: tk.Event[Any] | None = None) -> None:
+        if not self._search_var.get().strip():
+            self._set_search_placeholder()
 
     def _ready_footer_text(self) -> str:
         search_hint = f" o {self.cfg.search_hotkey} para buscar" if self.cfg.search_hotkey else ""
-        return f"Listo. Usa {self.cfg.hotkey} para escanear{search_hint} desde el juego."
+        tray_hint = " · Cerrar (X) oculta en bandeja" if self.has_tray else ""
+        return f"Listo. Usa {self.cfg.hotkey} para escanear{search_hint}{tray_hint}."
 
     def _refresh_header(self) -> None:
         if self.auto_enabled:
-            self._status_var.set("Auto-detección ACTIVA")
-            self._pill_lbl.configure(fg=theme.GREEN)
-            self._auto_btn_var.set("Pausar auto")
+            self._status_var.set("● Auto-detección ACTIVA")
+            self._pill_btn.configure(bg=theme.GREEN_BG, fg=theme.GREEN)
         else:
-            self._status_var.set("Auto-detección PAUSADA")
-            self._pill_lbl.configure(fg=theme.WARN)
-            self._auto_btn_var.set("Reanudar auto")
+            self._status_var.set("● Auto-detección PAUSADA")
+            self._pill_btn.configure(bg=theme.WARN_BG, fg=theme.WARN)
 
+        theme_key = self.cfg.ui_theme if self.cfg.ui_theme in WARFRAME_UI_THEMES else "auto"
+        theme_label = WARFRAME_UI_THEMES[theme_key][0]
+        self._theme_combo_var.set(theme_label)
         search_lbl = self.cfg.search_hotkey or "desactivado"
         self._meta_var.set(
-            f"Monitor: {self.cfg.monitor} · Jugadores: {self.cfg.players} · "
-            f"Idioma: {self.cfg.language} · OCR: {self.ocr_name} · "
-            f"Escanear: {self.cfg.hotkey} · Buscar: {search_lbl}"
+            f"Monitor {self.cfg.monitor} · Jugadores: {self.cfg.players} · "
+            f"Idioma: {self.cfg.language} · Tema: {theme_label} · OCR: {self.ocr_name}"
         )
         self._scan_btn.configure(text=f"Escanear ({self.cfg.hotkey})")
         self._popup_btn.configure(text=f"Buscador ({search_lbl})")
         self._foot_lbl.configure(text=self._ready_footer_text())
+
+    def _on_inline_theme_selected(self, _event: tk.Event[Any]) -> None:
+        label = self._theme_combo_var.get()
+        chosen_key = "auto"
+        for key, (lbl, _) in WARFRAME_UI_THEMES.items():
+            if lbl == label:
+                chosen_key = key
+                break
+        if chosen_key == self.cfg.ui_theme:
+            return
+        if self._on_change_ui_theme is not None:
+            self._on_change_ui_theme(chosen_key)
+        from dataclasses import replace
+
+        self.cfg = replace(self.cfg, ui_theme=chosen_key)
+        self._settings_form.load_from_config(self.cfg)
+        self._refresh_header()
+        self._foot_lbl.configure(text=f"Paleta UI cambiada a: {label}")
 
     def _trigger_scan_async(self) -> None:
         self._foot_lbl.configure(text="Escaneando pantalla...")
@@ -341,6 +500,11 @@ class RelicScannerApp:
     def _trigger_overlay_search(self) -> None:
         if self.overlay is not None:
             self.overlay.open_search()
+
+    def _trigger_test_overlay(self) -> None:
+        if self._on_test_overlay is not None:
+            self._on_test_overlay()
+            self._foot_lbl.configure(text="Mostrando vista de prueba en el overlay...")
 
     def _toggle_auto_clicked(self) -> None:
         self.auto_enabled = self._on_toggle_auto(not self.auto_enabled)
@@ -352,7 +516,7 @@ class RelicScannerApp:
             os.startfile(str(self.cfg.captures_dir))  # type: ignore[attr-defined]
 
     def _on_search_key(self, event: tk.Event[Any]) -> None:
-        if event.keysym in {"Return", "Tab", "Up", "Down", "Escape"}:
+        if self._placeholder_active or event.keysym in {"Return", "Tab", "Up", "Down", "Escape"}:
             return
         query = self._search_var.get().strip()
         if not query:
@@ -370,6 +534,7 @@ class RelicScannerApp:
 
     def _on_search_tab(self, _event: tk.Event[Any]) -> str:
         if self._search_suggestions:
+            self._clear_search_placeholder()
             self._search_var.set(self._search_suggestions[0])
             self._search_entry.icursor(tk.END)
         return "break"
@@ -381,11 +546,14 @@ class RelicScannerApp:
         idx = int(sel[0])
         if 0 <= idx < len(self._search_suggestions):
             chosen = self._search_suggestions[idx]
+            self._clear_search_placeholder()
             self._search_var.set(chosen)
             self._sugg_list.pack_forget()
             self._run_search_async(chosen)
 
     def _on_search_submit(self, _event: tk.Event[Any] | None = None) -> None:
+        if self._placeholder_active:
+            return
         sel = self._sugg_list.curselection()
         if sel and 0 <= int(sel[0]) < len(self._search_suggestions):
             query = self._search_suggestions[int(sel[0])]
@@ -410,6 +578,87 @@ class RelicScannerApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _render_cards(self, slots: list[SlotScanResult]) -> None:
+        for child in self._cards_row.winfo_children():
+            child.destroy()
+
+        if not slots:
+            empty = tk.Frame(self._cards_row, bg=theme.SURFACE, padx=14, pady=18)
+            empty.pack(fill="x")
+            tk.Label(
+                empty,
+                text="Pulsa F10, usa 'Escanear' o espera la pantalla de recompensas de reliquia (auto 4 Hz).",
+                bg=theme.SURFACE,
+                fg=theme.MUTED,
+                font=("Segoe UI", 9),
+            ).pack(anchor="center")
+            return
+
+        rows: list[OverlayRow] = format_overlay_rows(slots, price_mode=self.cfg.market.price_mode)
+        for idx, row in enumerate(rows):
+            if row.kind == "best":
+                border_col, badge_txt, fg_price = theme.GOLD, "MEJOR", theme.GOLD
+            elif row.kind == "uncertain":
+                border_col, badge_txt, fg_price = theme.UNCERTAIN, "DUDOSO", theme.UNCERTAIN
+            elif row.kind == "muted":
+                border_col, badge_txt, fg_price = theme.BORDER, "—", theme.MUTED
+            else:
+                border_col, badge_txt, fg_price = theme.BORDER, f"#{idx + 1}", theme.TEXT
+
+            outer = tk.Frame(self._cards_row, bg=border_col, padx=1, pady=1)
+            outer.pack(side="left", fill="both", expand=True, padx=(0 if idx == 0 else 6, 0))
+            card = tk.Frame(outer, bg=theme.CARD_BG, padx=10, pady=8)
+            card.pack(fill="both", expand=True)
+
+            hdr = tk.Frame(card, bg=theme.CARD_BG)
+            hdr.pack(fill="x")
+            tk.Label(
+                hdr,
+                text=badge_txt,
+                bg=theme.SURFACE_ALT,
+                fg=border_col if row.highlight or row.kind == "uncertain" else theme.MUTED,
+                font=("Segoe UI", 7, "bold"),
+                padx=5,
+                pady=1,
+            ).pack(side="left")
+            if row.ducats_text:
+                tk.Label(
+                    hdr, text=row.ducats_text, bg=theme.CARD_BG, fg=theme.DUCAT, font=("Segoe UI", 8, "bold")
+                ).pack(side="right")
+
+            tk.Label(
+                card,
+                text=row.name,
+                bg=theme.CARD_BG,
+                fg=theme.GOLD if row.highlight else theme.TEXT,
+                font=("Segoe UI", 9, "bold" if row.highlight else "normal"),
+                wraplength=150,
+                justify="left",
+                anchor="w",
+            ).pack(fill="x", pady=(6, 4))
+
+            tk.Label(
+                card,
+                text=row.price_text,
+                bg=theme.CARD_BG,
+                fg=fg_price,
+                font=("Segoe UI", 10, "bold"),
+                anchor="w",
+            ).pack(fill="x", side="bottom")
+
+    def _copy_summary(self) -> None:
+        if not self._last_slots:
+            return
+        rows = format_overlay_rows(self._last_slots, price_mode=self.cfg.market.price_mode)
+        summary = " | ".join(
+            f"{r.name}: {r.price_text}" + (f" ({r.ducats_text})" if r.ducats_text else "")
+            for r in rows
+        )
+        self.root.clipboard_clear()
+        self.root.clipboard_append(summary)
+        self._copy_btn.configure(text="✓ Copiado", fg=theme.GREEN)
+        self.root.after(1600, lambda: self._copy_btn.configure(text="Copiar resumen", fg=theme.TEXT))
+
     def _clear_history(self) -> None:
         self._log_text.configure(state="normal")
         self._log_text.delete("1.0", tk.END)
@@ -430,7 +679,14 @@ class RelicScannerApp:
         source: str,
         slots: list[SlotScanResult],
         suggestions: list[str] | None = None,
+        duration_ms: float | None = None,
     ) -> None:
+        self._last_slots = list(slots)
+        self._render_cards(slots)
+        ts = datetime.now().strftime("%H:%M:%S")
+        ms_txt = f" · {duration_ms:.0f} ms" if duration_ms is not None else ""
+        self._cards_meta_var.set(f"{source} ({ts}{ms_txt})")
+
         values = []
         for s in slots:
             if s.price is not None and s.price.status == "ok":
@@ -443,7 +699,6 @@ class RelicScannerApp:
                     values.append(val)
         best_val = max(values) if values else 0
 
-        ts = datetime.now().strftime("%H:%M:%S")
         self._log_text.configure(state="normal")
         self._log_text.insert("1.0", "\n")
         if suggestions:
@@ -455,9 +710,18 @@ class RelicScannerApp:
                 self._log_text.insert("1.0", f"{line}\n", tag)
             else:
                 self._log_text.insert("1.0", f"{line}\n")
-        self._log_text.insert("1.0", f"[{ts}] [{source}]\n", "header")
+        self._log_text.insert("1.0", f"[{ts}] [{source}{ms_txt}]\n", "header")
         self._log_text.configure(state="disabled")
-        self._foot_lbl.configure(text=f"Última actualización ({ts}): {source}")
+        self._foot_lbl.configure(text=f"Última actualización ({ts}): {source}{ms_txt}")
+
+    def _handle_settings_saved(self, new_cfg: AppConfig) -> None:
+        self._on_apply_config(new_cfg)
+        self.cfg = new_cfg
+        self.auto_enabled = new_cfg.auto_detect.enabled
+        self._refresh_header()
+
+    def open_settings_dialog(self) -> None:
+        self._switch_tab("settings")
 
     # --- Thread-safe API ---
 
@@ -466,11 +730,34 @@ class RelicScannerApp:
         source: str,
         slots: list[SlotScanResult],
         suggestions: list[str] | None = None,
+        duration_ms: float | None = None,
     ) -> None:
-        self._ui_queue.put(("results", (source, slots, suggestions or [])))
+        self._ui_queue.put(("results", (source, slots, suggestions or [], duration_ms)))
 
     def post_status(self, text: str) -> None:
         self._ui_queue.put(("status", text))
+
+    def show_window(self) -> None:
+        self._ui_queue.put(("show", None))
+
+    def hide_to_tray(self) -> None:
+        if self.has_tray:
+            self.root.withdraw()
+            if not self._notified_tray:
+                self._notified_tray = True
+                if self._on_hide_to_tray is not None:
+                    self._on_hide_to_tray()
+        else:
+            self.root.iconify()
+
+    def _handle_close_button(self) -> None:
+        if self.has_tray:
+            self.hide_to_tray()
+        else:
+            self.request_quit()
+
+    def post_auto_state(self, enabled: bool) -> None:
+        self._ui_queue.put(("auto", enabled))
 
     def request_quit(self) -> None:
         self._ui_queue.put(("quit", None))
@@ -486,31 +773,21 @@ class RelicScannerApp:
                         self.overlay.stop()
                     self.root.quit()
                     return
-                if kind == "results":
-                    src, slots, suggestions = payload
-                    self._append_results_to_log(src, slots, suggestions=suggestions)
+                if kind == "show":
+                    self.root.deiconify()
+                    self.root.lift()
+                    self.root.focus_force()
+                elif kind == "auto":
+                    self.auto_enabled = bool(payload)
+                    self._refresh_header()
+                elif kind == "results":
+                    src, slots, suggestions, dur_ms = payload
+                    self._append_results_to_log(src, slots, suggestions=suggestions, duration_ms=dur_ms)
                 elif kind == "status":
                     self._foot_lbl.configure(text=str(payload))
         except queue.Empty:
             pass
         self._poll_id = self.root.after(60, self._poll_ui_queue)
-
-    def open_settings_dialog(self) -> None:
-        def handle_save(new_cfg: AppConfig) -> None:
-            self._on_apply_config(new_cfg)
-            self.cfg = new_cfg
-            self.auto_enabled = new_cfg.auto_detect.enabled
-            self._refresh_header()
-
-        self._settings_win = open_settings_dialog(
-            parent=self.root,
-            cfg=self.cfg,
-            monitors=self.monitors,
-            on_capture_preview=self._on_capture_preview,
-            on_save=handle_save,
-            icon_path=self._icon_path,
-            existing_win=self._settings_win,
-        )
 
     def run(self) -> None:
         if self.overlay is not None:

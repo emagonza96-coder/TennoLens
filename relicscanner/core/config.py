@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from relicscanner.ocr.preprocess import WARFRAME_UI_THEMES
+
 
 @dataclass(frozen=True)
 class RegionConfig:
@@ -101,6 +103,7 @@ class AppConfig:
     monitor: int = 1
     players: int | str = "auto"
     language: str = "auto"
+    ui_theme: str = "auto"
     region: RegionConfig = field(default_factory=RegionConfig)
     solo_region: RegionConfig = field(
         default_factory=lambda: RegionConfig(left=0.479, top=0.685, right=0.948, bottom=0.733)
@@ -125,6 +128,8 @@ class AppConfig:
             raise ValueError(f"players debe ser 'auto' o 1..4, recibido {self.players!r}")
         if self.language not in {"auto", "es", "en"}:
             raise ValueError(f"language inválido: {self.language!r}")
+        if self.ui_theme not in WARFRAME_UI_THEMES:
+            raise ValueError(f"ui_theme inválido: {self.ui_theme!r}")
         if self.max_captures < 0:
             raise ValueError(f"max_captures debe ser >= 0, recibido {self.max_captures}")
 
@@ -216,6 +221,7 @@ def config_to_dict(cfg: AppConfig, base_dir: Path | None = None) -> dict[str, An
         "monitor": cfg.monitor,
         "players": cfg.players,
         "language": cfg.language,
+        "ui_theme": cfg.ui_theme,
         "max_captures": cfg.max_captures,
         "region": {
             "left": cfg.region.left,
@@ -318,6 +324,7 @@ def load_config(path: str | Path = "config.json") -> AppConfig:
         monitor=int(data.get("monitor", AppConfig.monitor)),
         players=_parse_players(data.get("players", AppConfig.players)),
         language=str(data.get("language", AppConfig.language)),
+        ui_theme=str(data.get("ui_theme", AppConfig.ui_theme)).strip().lower(),
         region=_build_section(RegionConfig, data.get("region")),
         solo_region=(
             _build_section(RegionConfig, data.get("solo_region"))

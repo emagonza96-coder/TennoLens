@@ -18,8 +18,9 @@ from relicscanner.ui.overlay import (
     format_overlay_rows,
 )
 from relicscanner.ui.search_popup import SearchPopup
-from relicscanner.ui.settings_dialog import format_tk_keysym_to_hotkey, open_settings_dialog
+from relicscanner.ui.settings_dialog import SettingsForm, format_tk_keysym_to_hotkey, open_settings_dialog
 from relicscanner.ui.theme import create_relic_icon_image, ensure_ico_file
+from relicscanner.ui.win_tray import WinTrayIcon
 
 __all__ = [
     "ConsoleUI",
@@ -29,6 +30,8 @@ __all__ = [
     "RelicScannerApp",
     "ScanFeature",
     "SearchPopup",
+    "SettingsForm",
+    "WinTrayIcon",
     "abbreviate_item_name",
     "apply_overlay_window_styles",
     "complete_price_query",

@@ -73,3 +73,19 @@ def test_lookup_manual_returns_suggestions_on_abbreviated_query(tmp_path: Path) 
     assert len(slots) == 1
     assert slots[0].match.status == "unrecognized"
     assert suggestions == ["Lavos Prime Chassis Blueprint"]
+
+
+def test_set_ui_theme_and_demo_slots(tmp_path: Path) -> None:
+    session, cfg_path = _make_session(tmp_path)
+    session.scan_pipeline._preferred_lang = "es"
+    session.scan_pipeline._learned_rgb = (180.0, 160.0, 100.0)
+
+    session.set_ui_theme("vitruvian")
+    assert session.config.ui_theme == "vitruvian"
+    assert load_config(cfg_path).ui_theme == "vitruvian"
+    assert session.scan_pipeline._preferred_lang is None
+    assert session.scan_pipeline._learned_rgb is None
+
+    demo = session.build_demo_slots()
+    assert len(demo) == 4
+    assert any(s.price is not None and s.price.typical_platinum == 14 for s in demo)

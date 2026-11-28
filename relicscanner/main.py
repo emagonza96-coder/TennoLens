@@ -20,11 +20,12 @@ from relicscanner.core.pipeline import CapturePipeline, CaptureResult, ScanPipel
 from relicscanner.core.runtime import ScannerSession
 from relicscanner.market import MarketClient, PriceLookupService
 from relicscanner.matching.catalog import ItemCatalog
-from relicscanner.ocr import create_ocr_engine
+from relicscanner.ocr import WARFRAME_UI_THEMES, create_ocr_engine
 from relicscanner.ui.app_window import RelicScannerApp
 from relicscanner.ui.console import ConsoleUI, PriceFeature, ScanFeature, format_console_slot
 from relicscanner.ui.overlay import PriceOverlay
 from relicscanner.ui.theme import ensure_ico_file
+from relicscanner.ui.win_tray import WinTrayIcon
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +43,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--monitor", type=int, help="Sobrescribe el índice del monitor (1 = principal).")
     parser.add_argument("--players", help="Número de jugadores/cartas (auto o 1..4).")
     parser.add_argument("--language", choices=("auto", "es", "en"), help="Idioma del OCR y catálogo.")
+    parser.add_argument(
+        "--ui-theme",
+        choices=tuple(WARFRAME_UI_THEMES.keys()),
+        help="Paleta de UI de Warframe (auto o tema específico para acelerar OCR).",
+    )
     parser.add_argument("--ocr", help="Motor OCR a usar (auto, winocr, rapidocr).")
     parser.add_argument("--once", action="store_true", help="Captura y escanea una vez y sale.")
     parser.add_argument("--capture-only", action="store_true", help="Solo captura imagen sin OCR/catálogo.")
@@ -88,6 +94,7 @@ def _apply_overrides(cfg: AppConfig, args: argparse.Namespace) -> AppConfig:
         monitor=args.monitor if args.monitor is not None else cfg.monitor,
         players=players,
         language=args.language if args.language is not None else cfg.language,
+        ui_theme=args.ui_theme if args.ui_theme is not None else cfg.ui_theme,
         ocr_engine=args.ocr if args.ocr is not None else cfg.ocr_engine,
     )
 
@@ -154,6 +161,7 @@ def _resolve_app_icon() -> Path | None:
 
 def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
     app_box: list[RelicScannerApp | None] = [None]
+    tray_box: list[WinTrayIcon | None] = [None]
     mon_rect = session.resolve_monitor_rect()
 
     def search_and_display(query: str) -> tuple[list[SlotScanResult], list[str]]:
@@ -181,7 +189,11 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
                 app_box[0].overlay.post_results(slots)
                 if app_box[0] is not None and app_box[0].overlay is not None
                 else None,
-                app_box[0].post_results(label, slots) if app_box[0] is not None else None,
+                app_box[0].post_results(
+                    label, slots, duration_ms=session.scan_pipeline.last_scan_ms
+                )
+                if app_box[0] is not None
+                else None,
             ),
             on_error=lambda src, exc: (
                 app_box[0].post_status(f"Error ({src}): {exc}") if app_box[0] is not None else None
@@ -216,7 +228,32 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
                 seconds=new_cfg.overlay.seconds,
                 price_mode=new_cfg.market.price_mode,
             )
+        if tray_box[0] is not None:
+            tray_box[0].update_labels(new_cfg.hotkey, new_cfg.search_hotkey or "—")
 
+    def test_overlay() -> None:
+        ov = app_box[0].overlay if app_box[0] is not None else None
+        if ov is not None:
+            demo = session.build_demo_slots()
+            ov.post_results(demo)
+            if app_box[0] is not None:
+                app_box[0].post_results("vista previa", demo)
+
+    def notify_hidden_to_tray() -> None:
+        if tray_box[0] is not None:
+            cur = session.config
+            search_txt = f" · {cur.search_hotkey} buscar" if cur.search_hotkey else ""
+            tray_box[0].notify(
+                "RelicScanner sigue activo",
+                f"{cur.hotkey} escanear{search_txt}. Clic derecho aquí para abrir o salir.",
+            )
+
+    def shutdown_gui() -> None:
+        session.shutdown()
+        if tray_box[0] is not None:
+            tray_box[0].stop()
+
+    icon_path = _resolve_app_icon()
     app = RelicScannerApp(
         config=session.config,
         monitors=session.list_monitors(),
@@ -224,11 +261,18 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         suggest_fn=session.suggest,
         on_manual_scan=on_manual,
         on_search_query=search_and_display,
-        on_toggle_auto=lambda enable: session.toggle_auto(enable, on_detect=on_auto),
+        on_toggle_auto=lambda enable: (
+            res := session.toggle_auto(enable, on_detect=on_auto),
+            tray_box[0].refresh_tooltip() if tray_box[0] is not None else None,
+            res,
+        )[2],
         on_apply_config=apply_config,
         on_capture_preview=session.capture_preview,
-        on_quit=session.shutdown,
-        icon_path=_resolve_app_icon(),
+        on_quit=shutdown_gui,
+        on_change_ui_theme=session.set_ui_theme,
+        on_test_overlay=test_overlay,
+        on_hide_to_tray=notify_hidden_to_tray,
+        icon_path=icon_path,
         overlay=None,
     )
     app.overlay = PriceOverlay(
@@ -242,6 +286,23 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
     )
     app_box[0] = app
 
+    tray = WinTrayIcon(
+        icon_path=icon_path,
+        on_show=app.show_window,
+        on_search=app.overlay.open_search,
+        on_scan=on_manual,
+        on_toggle_auto=lambda: app.post_auto_state(
+            session.toggle_auto(not session.config.auto_detect.enabled, on_detect=on_auto)
+        ),
+        on_quit=app.request_quit,
+        is_auto_enabled=lambda: session.config.auto_detect.enabled,
+        scan_label=session.config.hotkey,
+        search_label=session.config.search_hotkey or "—",
+    )
+    tray_box[0] = tray
+    app.has_tray = tray.start()
+    app._refresh_header()
+
     session.start_detector(on_auto)
     session.start_hotkeys(make_bindings(session.config), on_error=report_hk_err)
 
@@ -249,13 +310,17 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         session.warmup()
         if app_box[0] is not None:
             search_hint = session.config.search_hotkey or "la barra"
-            app_box[0].post_status(f"Listo. Usa {session.config.hotkey} para escanear o {search_hint} para buscar.")
+            count = session.scan_pipeline.last_catalog_count
+            cat_txt = f"{count} ítems · " if count else ""
+            app_box[0].post_status(
+                f"Listo · {cat_txt}{session.config.hotkey} escanear / {search_hint} buscar."
+            )
 
     threading.Thread(target=warmup_worker, daemon=True).start()
     try:
         app.run()
     finally:
-        session.shutdown()
+        shutdown_gui()
     return 0
 
 

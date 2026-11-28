@@ -2,10 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
+
+WARFRAME_UI_THEMES: dict[str, tuple[str, tuple[float, float, float] | None]] = {
+    "auto": ("Auto (inteligente)", None),
+    "vitruvian": ("Vitruvian (Dorado)", (185.0, 162.0, 106.0)),
+    "equinox": ("Equinox (Plata)", (155.0, 155.0, 162.0)),
+    "orokin": ("Orokin (Crema)", (205.0, 188.0, 142.0)),
+    "lotus": ("Lotus (Azul suave)", (168.0, 195.0, 232.0)),
+    "corpus": ("Corpus (Cian)", (98.0, 198.0, 228.0)),
+    "grineer": ("Grineer (Ámbar)", (226.0, 158.0, 74.0)),
+    "stalker": ("Stalker (Carmesí)", (214.0, 76.0, 76.0)),
+    "tenno": ("Tenno (Celeste)", (125.0, 188.0, 224.0)),
+    "contrast": ("Alto Contraste (Blanco)", (235.0, 235.0, 235.0)),
+}
+
+
+def resolve_theme_rgb(ui_theme: str) -> tuple[float, float, float] | None:
+    """Devuelve el RGB esperado para un tema de Warframe o None en modo 'auto'."""
+    entry = WARFRAME_UI_THEMES.get(ui_theme.strip().lower())
+    return entry[1] if entry is not None else None
 
 
 def estimate_text_color(image: Image.Image, min_lum: float = 80.0) -> tuple[float, float, float]:
@@ -87,21 +107,51 @@ def preprocess_slot(
     raise ValueError(f"Modo de preprocesado desconocido: {mode!r}")
 
 
+def _rgb_diff(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return float(np.linalg.norm(np.array(a) - np.array(b)))
+
+
+def iter_slot_candidates(
+    slot_image: Image.Image,
+    strip_color: tuple[float, float, float] | None = None,
+    scale: int = 2,
+    preferred_rgb: tuple[float, float, float] | None = None,
+) -> Iterator[Image.Image]:
+    """Genera variantes de forma perezosa priorizando el color de tema elegido o aprendido."""
+    tried_colors: list[tuple[float, float, float]] = []
+
+    if preferred_rgb is not None:
+        tried_colors.append(preferred_rgb)
+        yield preprocess_slot(slot_image, scale=scale, mode="theme", target_rgb=preferred_rgb)
+
+    if strip_color is not None and all(_rgb_diff(strip_color, c) > 14.0 for c in tried_colors):
+        tried_colors.append(strip_color)
+        yield preprocess_slot(slot_image, scale=scale, mode="theme", target_rgb=strip_color)
+
+    yield preprocess_slot(slot_image, scale=scale, mode="local")
+
+    slot_color = estimate_text_color(slot_image)
+    if all(_rgb_diff(slot_color, c) > 18.0 for c in tried_colors):
+        yield preprocess_slot(slot_image, scale=scale, mode="theme", target_rgb=slot_color)
+
+    yield preprocess_slot(slot_image, scale=scale, mode="invert")
+
+
 def build_slot_candidates(
     slot_image: Image.Image,
     strip_color: tuple[float, float, float] | None = None,
     scale: int = 2,
+    preferred_rgb: tuple[float, float, float] | None = None,
 ) -> list[Image.Image]:
-    """Genera variantes complementarias (tema global, contraste local, tema local, gris invertido)."""
-    candidates = [
-        preprocess_slot(slot_image, scale=scale, mode="theme", target_rgb=strip_color),
-        preprocess_slot(slot_image, scale=scale, mode="local"),
-    ]
-    slot_color = estimate_text_color(slot_image)
-    if strip_color is None or np.linalg.norm(np.array(slot_color) - np.array(strip_color)) > 18.0:
-        candidates.append(preprocess_slot(slot_image, scale=scale, mode="theme", target_rgb=slot_color))
-    candidates.append(preprocess_slot(slot_image, scale=scale, mode="invert"))
-    return candidates
+    """Devuelve lista completa de variantes para pruebas o inspección directa."""
+    return list(
+        iter_slot_candidates(
+            slot_image,
+            strip_color=strip_color,
+            scale=scale,
+            preferred_rgb=preferred_rgb,
+        )
+    )
 
 
 def join_ocr_lines(lines: list[str]) -> str:

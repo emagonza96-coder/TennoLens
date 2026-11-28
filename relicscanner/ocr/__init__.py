@@ -2,12 +2,15 @@
 
 from relicscanner.ocr.base import OcrEngine, OcrResult
 from relicscanner.ocr.preprocess import (
+    WARFRAME_UI_THEMES,
     build_slot_candidates,
     estimate_text_color,
     isolate_local_contrast,
     isolate_theme_text,
+    iter_slot_candidates,
     join_ocr_lines,
     preprocess_slot,
+    resolve_theme_rgb,
 )
 from relicscanner.ocr.rapid_ import RapidOcrEngine
 from relicscanner.ocr.winocr_ import WindowsOcrEngine
@@ -35,12 +38,15 @@ __all__ = [
     "OcrEngine",
     "OcrResult",
     "RapidOcrEngine",
+    "WARFRAME_UI_THEMES",
     "WindowsOcrEngine",
     "build_slot_candidates",
     "create_ocr_engine",
     "estimate_text_color",
     "isolate_local_contrast",
     "isolate_theme_text",
+    "iter_slot_candidates",
     "join_ocr_lines",
     "preprocess_slot",
+    "resolve_theme_rgb",
 ]

@@ -187,3 +187,48 @@ def test_real_english_2p_and_3p_captures(
 
     assert [r.match.status for r in results] == expected_statuses
     assert [r.match.url_name for r in results] == expected_slugs
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows OCR nativo")
+def test_ui_theme_presets_and_auto_learning_preserve_accuracy(tmp_path: Path) -> None:
+    engine = WindowsOcrEngine()
+    tags = engine._get_available_tags()
+    if not any(t.lower().startswith("es") for t in tags):
+        pytest.skip("Paquete OCR español no instalado en Windows")
+
+    # 1) Preset explícito Vitruvian sobre captura dorada y Equinox sobre captura plata
+    silver_expected = [
+        "afuris_prime_receiver",
+        "akmagnus_prime_link",
+        "magnus_prime_receiver",
+        "styanax_prime_blueprint",
+    ]
+    for fixture_name, ui_theme, expected_slugs in (
+        ("sample_es_4p_1.png", "vitruvian", EXPECTED_SLUGS),
+        ("sample_es_4p_silver.png", "equinox", silver_expected),
+    ):
+        pipe = ScanPipeline(
+            AppConfig(players=4, language="auto", ui_theme=ui_theme, cache_dir=tmp_path),
+            capturer=None,  # type: ignore[arg-type]
+            ocr_engine=engine,
+            catalog=_fixture_catalog(tmp_path),
+        )
+        with Image.open(FIXTURES / fixture_name) as img:
+            res = pipe.scan_image(img)
+        assert [r.match.url_name for r in res] == expected_slugs
+        assert pipe.last_scan_ms is not None and pipe.last_scan_ms > 0
+
+    # 2) Modo Auto aprende idioma ganador y RGB tras primer escaneo
+    auto_pipe = ScanPipeline(
+        AppConfig(players=4, language="auto", ui_theme="auto", cache_dir=tmp_path),
+        capturer=None,  # type: ignore[arg-type]
+        ocr_engine=engine,
+        catalog=_fixture_catalog(tmp_path),
+    )
+    with Image.open(FIXTURES / "sample_es_4p_1.png") as img:
+        res1 = auto_pipe.scan_image(img)
+        assert [r.match.url_name for r in res1] == EXPECTED_SLUGS
+        assert auto_pipe._preferred_lang == "es"
+        assert auto_pipe._learned_rgb is not None
+        res2 = auto_pipe.scan_image(img)
+        assert [r.match.url_name for r in res2] == EXPECTED_SLUGS

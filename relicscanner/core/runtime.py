@@ -13,7 +13,9 @@ from relicscanner.capture.hotkey import HotKeyListener, parse_hotkey
 from relicscanner.capture.screen import ScreenCapturer
 from relicscanner.core.config import AppConfig, RegionConfig, save_config
 from relicscanner.core.pipeline import CaptureResult, ScanPipeline, SlotScanResult
-from relicscanner.market.prices import PriceLookupService
+from relicscanner.market.prices import PriceLookupService, PriceResult
+from relicscanner.matching.catalog import CatalogItem
+from relicscanner.matching.matcher import MatchResult
 from relicscanner.ocr.base import OcrResult
 
 
@@ -192,9 +194,43 @@ class ScannerSession:
         save_config(new_cfg, self.config_path)
         self.config = new_cfg
         self.scan_pipeline.config = new_cfg
+        self.scan_pipeline.reset_adaptive_hints()
         self.start_detector(on_detect)
         self.start_hotkeys(bindings_factory(new_cfg), on_error=on_hotkey_error)
         return mon_rect
+
+    def set_ui_theme(self, ui_theme: str) -> None:
+        """Cambia la paleta de Warframe sin reiniciar detector ni atajos."""
+        updated = replace(self.config, ui_theme=ui_theme)
+        save_config(updated, self.config_path)
+        self.config = updated
+        self.scan_pipeline.config = updated
+        self.scan_pipeline.reset_adaptive_hints()
+
+    @staticmethod
+    def build_demo_slots() -> list[SlotScanResult]:
+        """Genera 4 cartas de ejemplo para probar el overlay sin abrir Warframe."""
+        samples = [
+            ("forma", "Plano de Forma", "Forma Blueprint", False, "non_tradable", None, None, 0),
+            ("lavos_prime_chassis_blueprint", "Plano de Chasis De Lavos Prime", "Lavos Prime Chassis Blueprint", True, "ok", 2, 3, 15),
+            ("hydroid_prime_blueprint", "Plano de Hydroid Prime", "Hydroid Prime Blueprint", True, "ok", 12, 14, 45),
+            ("epitaph_prime_receiver", "Receptor De Epitaph Prime", "Epitaph Prime Receiver", True, "ok", 7, 9, 45),
+        ]
+        slots: list[SlotScanResult] = []
+        for idx, (slug, es, en, tradable, p_status, min_p, typ_p, duc) in enumerate(samples):
+            item = CatalogItem(url_name=slug, name_en=en, name_es=es, tradable=tradable)
+            m_status = "accepted" if tradable else "non_tradable"
+            match = MatchResult(es, es.lower(), item, 1.0, m_status, "es")
+            price = PriceResult(
+                url_name=slug if tradable else None,
+                display_name=es,
+                status=p_status,  # type: ignore[arg-type]
+                min_platinum=min_p,
+                typical_platinum=typ_p,
+                ducats=duc,
+            )
+            slots.append(SlotScanResult(idx, OcrResult(es, 1.0), match, price))
+        return slots
 
     def capture_preview(self, monitor_idx: int, region: RegionConfig) -> Any:
         return self.capturer.grab_region(monitor=monitor_idx, region=region)

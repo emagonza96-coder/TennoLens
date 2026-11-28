@@ -15,6 +15,7 @@ def test_load_default_project_config() -> None:
     cfg = load_config(Path("config.json"))
     assert cfg.hotkey == "F10"
     assert cfg.search_hotkey == "F9"
+    assert cfg.ui_theme == "auto"
     assert cfg.monitor == 1
     assert cfg.language == "auto"
     assert cfg.region == RegionConfig(left=0.245, top=0.370, right=0.755, bottom=0.431)
@@ -38,6 +39,7 @@ def test_load_partial_config_uses_defaults(tmp_path: Path) -> None:
         {"monitor": 0},
         {"hotkey": "   "},
         {"hotkey": "F10", "search_hotkey": "f10"},
+        {"ui_theme": "desconocido"},
         {"region": {"left": 0.8, "top": 0.2, "right": 0.5, "bottom": 0.4}},
         {"region": {"left": 0.1, "top": 0.7, "right": 0.5, "bottom": 0.6}},
         {"thresholds": {"accept": 0.5, "uncertain": 0.7}},

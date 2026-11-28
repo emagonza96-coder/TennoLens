@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +13,31 @@ from relicscanner.ui.app_window import (
     ensure_ico_file,
     format_tk_keysym_to_hotkey,
 )
+from relicscanner.ui.win_tray import NOTIFYICONDATAW, WinTrayIcon
+
+
+def test_win_tray_icon_lifecycle_and_labels() -> None:
+    if sys.platform == "win32" and sys.maxsize > 2**32:
+        assert ctypes.sizeof(NOTIFYICONDATAW) == 976
+
+    tray = WinTrayIcon(
+        icon_path=Path("assets/relicscanner.ico"),
+        on_show=lambda: None,
+        on_search=lambda: None,
+        on_scan=lambda: None,
+        on_toggle_auto=lambda: None,
+        on_quit=lambda: None,
+        is_auto_enabled=lambda: True,
+        scan_label="F10",
+        search_label="F9",
+    )
+    assert "Auto ON" in tray._tooltip_text()
+    tray.update_labels("F11", "F8")
+    assert tray.scan_label == "F11"
+    assert tray.search_label == "F8"
+    assert "F11 / F8" in tray._tooltip_text()
+    tray.start()
+    tray.stop()
 
 
 def test_create_icon_and_ico_file(tmp_path: Path) -> None:
