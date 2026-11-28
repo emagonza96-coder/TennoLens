@@ -120,6 +120,20 @@ class RewardScreenDetector:
         self._last_trigger_at: float | None = None
         self._streak = 0
         self._last_count: int | None = None
+        self._paused = False
+
+    def set_paused(self, paused: bool) -> None:
+        """Pausa o reanuda temporalmente la detección automática sin perder config."""
+        with self._lock:
+            self._paused = bool(paused)
+            if self._paused:
+                self._streak = 0
+                self._last_count = None
+
+    @property
+    def is_paused(self) -> bool:
+        with self._lock:
+            return self._paused
 
     def notify_manual_scan(self) -> None:
         """Reinicia racha e inicia cooldown tras un disparo manual con atajo."""
@@ -140,8 +154,10 @@ class RewardScreenDetector:
         return {"left": left, "top": top, "width": right - left, "height": bottom - top}
 
     def check_image(self, footer_image: Image.Image) -> int | None:
-        """Evalúa una imagen de franja aplicando cooldown y detecciones consecutivas."""
+        """Evalúa una imagen de franja aplicando pausa, cooldown y detecciones consecutivas."""
         with self._lock:
+            if self._paused:
+                return None
             now = self._clock()
             if self._last_trigger_at is not None and (now - self._last_trigger_at) < self.cooldown_s:
                 return None
@@ -186,6 +202,10 @@ class RewardScreenDetector:
         enable_dpi_awareness()
         with self._mss_factory() as sct:
             while not stop_event.is_set():
+                if self.is_paused:
+                    if stop_event.wait(self.poll_interval_s):
+                        break
+                    continue
                 try:
                     detected = self.step(sct)
                 except Exception:
@@ -194,7 +214,8 @@ class RewardScreenDetector:
                 if detected is not None:
                     if self.settle_delay_s > 0 and stop_event.wait(self.settle_delay_s):
                         break
-                    on_detect(detected)
+                    if not self.is_paused:
+                        on_detect(detected)
 
                 if stop_event.wait(self.poll_interval_s):
                     break

@@ -89,3 +89,25 @@ def test_set_ui_theme_and_demo_slots(tmp_path: Path) -> None:
     demo = session.build_demo_slots()
     assert len(demo) == 4
     assert any(s.price is not None and s.price.typical_platinum == 14 for s in demo)
+
+
+def test_relic_scanner_pauses_while_builds_or_search_active(tmp_path: Path) -> None:
+    session, _ = _make_session(tmp_path)
+    from relicscanner.capture.detector import RewardScreenDetector
+
+    det = RewardScreenDetector(consecutive_hits=1, cooldown_s=0.0)
+    session._detector = det
+    assert not session.is_relic_scanner_paused()
+
+    assert session.set_relic_scanner_paused("builds", True) is True
+    assert det.is_paused is True
+    assert session.execute_scan("auto", detected_players=4) == []
+
+    # Abrir y cerrar búsqueda mantiene pausa mientras "builds" siga activo.
+    assert session.set_relic_scanner_paused("search", True) is True
+    assert session.set_relic_scanner_paused("search", False) is True
+    assert det.is_paused is True
+
+    # Al cerrar "builds", se reanuda el detector automáticamente.
+    assert session.set_relic_scanner_paused("builds", False) is False
+    assert det.is_paused is False

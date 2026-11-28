@@ -8,6 +8,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from relicscanner.builds import (
+    ArsenyxClient,
+    BuildDetail,
+    BuildsCatalog,
+    BuildSummary,
+    EquipmentItem,
+    EquipmentMatch,
+    UpgradeScanResult,
+    UpgradeScreenScanner,
+)
 from relicscanner.capture.detector import RewardScreenDetector
 from relicscanner.capture.hotkey import HotKeyListener, parse_hotkey
 from relicscanner.capture.screen import ScreenCapturer
@@ -32,6 +42,8 @@ class ScannerSession:
         save_full: bool = False,
         no_prices: bool = False,
         no_auto_detect: bool = False,
+        builds_catalog: BuildsCatalog | None = None,
+        builds_client: ArsenyxClient | None = None,
     ) -> None:
         self.config = config
         self.config_path = config_path
@@ -41,9 +53,14 @@ class ScannerSession:
         self.save_full = save_full
         self.no_prices = no_prices
         self.no_auto_detect = no_auto_detect
+        self.builds_catalog = builds_catalog
+        self.builds_client = builds_client
 
         self.stop_event = threading.Event()
         self._scan_lock = threading.Lock()
+        self._builds_lock = threading.Lock()
+        self._pause_lock = threading.Lock()
+        self._pause_reasons: set[str] = set()
         self._detector: RewardScreenDetector | None = None
         self._det_stop = threading.Event()
         self._det_thread: threading.Thread | None = None
@@ -91,6 +108,8 @@ class ScannerSession:
         on_complete: Callable[[CaptureResult, list[SlotScanResult], str], None] | None = None,
         on_error: Callable[[str, Exception], None] | None = None,
     ) -> list[SlotScanResult]:
+        if source == "auto" and self.is_relic_scanner_paused():
+            return []
         override = detected_players if self.config.players == "auto" else None
         with self._scan_lock:
             try:
@@ -112,6 +131,22 @@ class ScannerSession:
                     on_error(source, exc)
                 return []
 
+    def set_relic_scanner_paused(self, reason: str, paused: bool) -> bool:
+        """Pausa temporalmente el escáner de reliquias mientras F7 o el buscador estén activos."""
+        with self._pause_lock:
+            if paused:
+                self._pause_reasons.add(reason)
+            else:
+                self._pause_reasons.discard(reason)
+            is_paused = bool(self._pause_reasons)
+        if self._detector is not None:
+            self._detector.set_paused(is_paused)
+        return is_paused
+
+    def is_relic_scanner_paused(self) -> bool:
+        with self._pause_lock:
+            return bool(self._pause_reasons)
+
     def notify_manual_scan(self) -> None:
         if self._detector is not None:
             self._detector.notify_manual_scan()
@@ -128,6 +163,7 @@ class ScannerSession:
             consecutive_hits=self.config.auto_detect.consecutive_hits,
             settle_delay_s=self.config.auto_detect.settle_delay_s,
         )
+        det.set_paused(self.is_relic_scanner_paused())
         self._detector = det
         th = threading.Thread(target=det.run, args=(on_detect, self._det_stop), daemon=True)
         self._det_thread = th
@@ -189,15 +225,92 @@ class ScannerSession:
         parse_hotkey(new_cfg.hotkey)
         if new_cfg.search_hotkey:
             parse_hotkey(new_cfg.search_hotkey)
+        if new_cfg.builds_hotkey:
+            parse_hotkey(new_cfg.builds_hotkey)
         mon_rect = self.resolve_monitor_rect(new_cfg.monitor)
 
         save_config(new_cfg, self.config_path)
         self.config = new_cfg
         self.scan_pipeline.config = new_cfg
         self.scan_pipeline.reset_adaptive_hints()
+        if self.builds_client is not None:
+            self.builds_client.list_ttl_s = new_cfg.builds_cache_ttl_s
         self.start_detector(on_detect)
         self.start_hotkeys(bindings_factory(new_cfg), on_error=on_hotkey_error)
         return mon_rect
+
+    # --- Builds / Pantalla de Mejoras ---
+
+    def _ensure_builds_backend(self) -> tuple[BuildsCatalog, ArsenyxClient]:
+        with self._builds_lock:
+            if self.builds_catalog is None:
+                self.builds_catalog = BuildsCatalog(cache_dir=self.config.cache_dir)
+            self.builds_catalog.ensure_loaded()
+            if self.builds_client is None:
+                self.builds_client = ArsenyxClient(
+                    cache_dir=self.config.cache_dir,
+                    catalog=self.builds_catalog,
+                    list_ttl_s=self.config.builds_cache_ttl_s,
+                )
+            return self.builds_catalog, self.builds_client
+
+    def suggest_equipment(self, query: str, limit: int = 8) -> list[EquipmentItem]:
+        catalog, _ = self._ensure_builds_backend()
+        return catalog.suggest_equipment(query, language=self.config.language, limit=limit)
+
+    def lookup_builds(
+        self,
+        query_or_unique_name: str,
+        sort: str = "top",
+        limit: int = 24,
+    ) -> tuple[EquipmentMatch, list[BuildSummary], list[EquipmentItem]]:
+        catalog, client = self._ensure_builds_backend()
+        raw = query_or_unique_name.strip()
+        if raw.startswith("/Lotus/"):
+            item = catalog.get_by_unique_name(raw)
+            if item is not None:
+                match = EquipmentMatch(
+                    raw_text=raw,
+                    normalized_text=raw.lower(),
+                    item=item,
+                    score=1.0,
+                    status="accepted",
+                    matched_language=self.config.builds_language,
+                )
+                return match, client.list_builds(item.unique_name, limit=limit, sort=sort), []
+        match = catalog.match_equipment(raw, language=self.config.language)
+        if match.item is None or match.status == "unrecognized":
+            return match, [], catalog.suggest_equipment(raw, language=self.config.language, limit=6)
+        builds = client.list_builds(match.item.unique_name, limit=limit, sort=sort)
+        return match, builds, []
+
+    def load_build_detail(self, slug: str) -> BuildDetail:
+        _, client = self._ensure_builds_backend()
+        return client.get_build(slug)
+
+    def scan_upgrade_and_list_builds(
+        self,
+        sort: str = "top",
+        limit: int = 24,
+    ) -> tuple[UpgradeScanResult, list[BuildSummary], list[EquipmentItem]]:
+        """Captura la pantalla de Mejoras, lee equipo+capacidad y consulta builds en Arsenyx."""
+        catalog, client = self._ensure_builds_backend()
+        full_shot = self.capturer.grab_region(
+            monitor=self.config.monitor,
+            region=RegionConfig(left=0.0, top=0.0, right=1.0, bottom=1.0),
+        )
+        scanner = UpgradeScreenScanner(
+            ocr_engine=self.scan_pipeline.ocr_engine,
+            catalog=catalog,
+            ui_theme=self.config.ui_theme,
+            language=self.config.language,
+        )
+        scan = scanner.scan_image(full_shot)
+        if scan.match.item is None or scan.match.status == "unrecognized":
+            sugg = catalog.suggest_equipment(scan.parsed_name or scan.raw_header, language=self.config.language, limit=6)
+            return scan, [], sugg
+        builds = client.list_builds(scan.match.item.unique_name, limit=limit, sort=sort)
+        return scan, builds, []
 
     def set_ui_theme(self, ui_theme: str) -> None:
         """Cambia la paleta de Warframe sin reiniciar detector ni atajos."""

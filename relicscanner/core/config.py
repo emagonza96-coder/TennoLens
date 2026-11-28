@@ -100,9 +100,11 @@ class AppConfig:
 
     hotkey: str = "F10"
     search_hotkey: str = "F9"
+    builds_hotkey: str = "F7"
     monitor: int = 1
     players: int | str = "auto"
     language: str = "auto"
+    builds_language: str = "es"
     ui_theme: str = "auto"
     region: RegionConfig = field(default_factory=RegionConfig)
     solo_region: RegionConfig = field(
@@ -113,6 +115,7 @@ class AppConfig:
     market: MarketConfig = field(default_factory=MarketConfig)
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
     auto_detect: AutoDetectConfig = field(default_factory=AutoDetectConfig)
+    builds_cache_ttl_s: int = 1800
     captures_dir: Path = Path("captures")
     cache_dir: Path = Path("cache")
     max_captures: int = 20
@@ -120,16 +123,25 @@ class AppConfig:
     def __post_init__(self) -> None:
         if not self.hotkey.strip():
             raise ValueError("hotkey no puede estar vacío")
-        if self.search_hotkey.strip() and self.search_hotkey.strip().lower() == self.hotkey.strip().lower():
+        hk_low = self.hotkey.strip().lower()
+        shk_low = self.search_hotkey.strip().lower()
+        bhk_low = self.builds_hotkey.strip().lower()
+        if shk_low and shk_low == hk_low:
             raise ValueError("search_hotkey debe ser distinto de hotkey")
+        if bhk_low and (bhk_low == hk_low or (shk_low and bhk_low == shk_low)):
+            raise ValueError("builds_hotkey debe ser distinto de hotkey y search_hotkey")
         if self.monitor < 1:
             raise ValueError(f"monitor debe ser >= 1 (índice de mss), recibido {self.monitor}")
         if self.players != "auto" and not (isinstance(self.players, int) and 1 <= self.players <= 4):
             raise ValueError(f"players debe ser 'auto' o 1..4, recibido {self.players!r}")
         if self.language not in {"auto", "es", "en"}:
             raise ValueError(f"language inválido: {self.language!r}")
+        if self.builds_language not in {"es", "en"}:
+            raise ValueError(f"builds_language inválido: {self.builds_language!r}")
         if self.ui_theme not in WARFRAME_UI_THEMES:
             raise ValueError(f"ui_theme inválido: {self.ui_theme!r}")
+        if self.builds_cache_ttl_s <= 0:
+            raise ValueError(f"builds_cache_ttl_s debe ser > 0, recibido {self.builds_cache_ttl_s}")
         if self.max_captures < 0:
             raise ValueError(f"max_captures debe ser >= 0, recibido {self.max_captures}")
 
@@ -218,9 +230,12 @@ def config_to_dict(cfg: AppConfig, base_dir: Path | None = None) -> dict[str, An
     return {
         "hotkey": cfg.hotkey,
         "search_hotkey": cfg.search_hotkey,
+        "builds_hotkey": cfg.builds_hotkey,
         "monitor": cfg.monitor,
         "players": cfg.players,
         "language": cfg.language,
+        "builds_language": cfg.builds_language,
+        "builds_cache_ttl_s": cfg.builds_cache_ttl_s,
         "ui_theme": cfg.ui_theme,
         "max_captures": cfg.max_captures,
         "region": {
@@ -318,12 +333,21 @@ def load_config(path: str | Path = "config.json") -> AppConfig:
     else:
         search_hotkey_val = "F8" if hotkey_val.strip().lower() == "f9" else AppConfig.search_hotkey
 
+    if "builds_hotkey" in data:
+        builds_hotkey_val = str(data["builds_hotkey"]).strip()
+    else:
+        used_low = {hotkey_val.strip().lower(), search_hotkey_val.strip().lower()}
+        builds_hotkey_val = "F6" if "f7" in used_low else AppConfig.builds_hotkey
+
     return AppConfig(
         hotkey=hotkey_val,
         search_hotkey=search_hotkey_val,
+        builds_hotkey=builds_hotkey_val,
         monitor=int(data.get("monitor", AppConfig.monitor)),
         players=_parse_players(data.get("players", AppConfig.players)),
         language=str(data.get("language", AppConfig.language)),
+        builds_language=str(data.get("builds_language", AppConfig.builds_language)).strip().lower(),
+        builds_cache_ttl_s=int(data.get("builds_cache_ttl_s", AppConfig.builds_cache_ttl_s)),
         ui_theme=str(data.get("ui_theme", AppConfig.ui_theme)).strip().lower(),
         region=_build_section(RegionConfig, data.get("region")),
         solo_region=(

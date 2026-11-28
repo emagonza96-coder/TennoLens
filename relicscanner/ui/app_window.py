@@ -20,6 +20,8 @@ from relicscanner.core.config import AppConfig, RegionConfig
 from relicscanner.core.pipeline import SlotScanResult
 from relicscanner.ocr.preprocess import WARFRAME_UI_THEMES
 from relicscanner.ui import theme
+from relicscanner.ui.builds_hud import BuildsHudOverlay
+from relicscanner.ui.builds_view import BuildsBrowserPanel
 from relicscanner.ui.console import format_console_slot
 from relicscanner.ui.overlay import OverlayRow, PriceOverlay, format_overlay_rows
 from relicscanner.ui.settings_dialog import SettingsForm, format_tk_keysym_to_hotkey
@@ -48,6 +50,11 @@ class RelicScannerApp:
         on_hide_to_tray: Callable[[], None] | None = None,
         icon_path: Path | None = None,
         overlay: PriceOverlay | None = None,
+        builds_popup: BuildsHudOverlay | None = None,
+        builds_suggest_fn: Callable[[str], list[Any]] | None = None,
+        builds_lookup_fn: Callable[[str], Any] | None = None,
+        builds_detail_fn: Callable[[str], Any] | None = None,
+        builds_scan_fn: Callable[[], Any] | None = None,
     ) -> None:
         self.cfg = config
         self.monitors = monitors
@@ -64,6 +71,12 @@ class RelicScannerApp:
         self._on_hide_to_tray = on_hide_to_tray
         self._icon_path = icon_path
         self.overlay = overlay
+        self.builds_popup = builds_popup
+        self._builds_suggest_fn = builds_suggest_fn
+        self._builds_lookup_fn = builds_lookup_fn
+        self._builds_detail_fn = builds_detail_fn
+        self._builds_scan_fn = builds_scan_fn
+        self._builds_panel: BuildsBrowserPanel | None = None
 
         self.auto_enabled = config.auto_detect.enabled
         self.has_tray = False
@@ -156,7 +169,11 @@ class RelicScannerApp:
         nav = tk.Frame(self.root, bg=theme.SURFACE, padx=18)
         nav.pack(fill="x")
         self._tab_btns: dict[str, tk.Button] = {}
-        for tab_id, label in (("panel", "Panel"), ("settings", "Configuración")):
+        tabs: list[tuple[str, str]] = [("panel", "Panel")]
+        if self._builds_lookup_fn is not None and self._builds_detail_fn is not None:
+            tabs.append(("builds", "Builds"))
+        tabs.append(("settings", "Configuración"))
+        for tab_id, label in tabs:
             btn = tk.Button(
                 nav,
                 text=label,
@@ -185,8 +202,21 @@ class RelicScannerApp:
         self._pages_wrap.pack(fill="both", expand=True)
 
         self._panel_page = tk.Frame(self._pages_wrap, bg=theme.BG)
+        self._builds_page = tk.Frame(self._pages_wrap, bg=theme.BG)
         self._settings_page = tk.Frame(self._pages_wrap, bg=theme.BG)
         self._build_panel_tab(self._panel_page)
+
+        if self._builds_lookup_fn is not None and self._builds_detail_fn is not None:
+            self._builds_panel = BuildsBrowserPanel(
+                self._builds_page,
+                suggest_equipment_fn=self._builds_suggest_fn or (lambda _q: []),
+                lookup_builds_fn=self._builds_lookup_fn,
+                load_detail_fn=self._builds_detail_fn,
+                on_scan_upgrade_fn=self._trigger_builds_scan_for_tab if self._builds_scan_fn is not None else None,
+                initial_language=self.cfg.builds_language,
+                scan_hotkey_label=self.cfg.builds_hotkey or "—",
+            )
+            self._builds_panel.pack(fill="both", expand=True)
 
         self._settings_form = SettingsForm(
             self._settings_page,
@@ -422,9 +452,12 @@ class RelicScannerApp:
     def _switch_tab(self, tab_id: str) -> None:
         self._active_tab = tab_id
         self._panel_page.pack_forget()
+        self._builds_page.pack_forget()
         self._settings_page.pack_forget()
         if tab_id == "panel":
             self._panel_page.pack(fill="both", expand=True)
+        elif tab_id == "builds" and self._builds_panel is not None:
+            self._builds_page.pack(fill="both", expand=True)
         else:
             self._settings_form.load_from_config(self.cfg)
             self._settings_page.pack(fill="both", expand=True)
@@ -451,9 +484,19 @@ class RelicScannerApp:
             self._set_search_placeholder()
 
     def _ready_footer_text(self) -> str:
-        search_hint = f" o {self.cfg.search_hotkey} para buscar" if self.cfg.search_hotkey else ""
+        search_hint = f" · {self.cfg.search_hotkey} buscar" if self.cfg.search_hotkey else ""
+        builds_hint = f" · {self.cfg.builds_hotkey} builds" if self.cfg.builds_hotkey else ""
         tray_hint = " · Cerrar (X) oculta en bandeja" if self.has_tray else ""
-        return f"Listo. Usa {self.cfg.hotkey} para escanear{search_hint}{tray_hint}."
+        return f"Listo. {self.cfg.hotkey} escanear{search_hint}{builds_hint}{tray_hint}."
+
+    def _trigger_builds_scan_for_tab(self) -> None:
+        if self._builds_scan_fn is None or self._builds_panel is None:
+            return
+        try:
+            scan, builds, sugg = self._builds_scan_fn()
+            self.root.after(0, lambda: self._builds_panel.apply_scan_result(scan, builds, sugg) if self._builds_panel else None)
+        except Exception as exc:
+            self.root.after(0, lambda e=exc: self._builds_panel.show_error(str(e)) if self._builds_panel else None)
 
     def _refresh_header(self) -> None:
         if self.auto_enabled:
@@ -718,6 +761,8 @@ class RelicScannerApp:
         self._on_apply_config(new_cfg)
         self.cfg = new_cfg
         self.auto_enabled = new_cfg.auto_detect.enabled
+        if self._builds_panel is not None:
+            self._builds_panel.update_hotkey_label(new_cfg.builds_hotkey or "—")
         self._refresh_header()
 
     def open_settings_dialog(self) -> None:
@@ -769,6 +814,8 @@ class RelicScannerApp:
                 kind, payload = self._ui_queue.get_nowait()
                 if kind == "quit":
                     self._on_quit()
+                    if self.builds_popup is not None:
+                        self.builds_popup.stop()
                     if self.overlay is not None:
                         self.overlay.stop()
                     self.root.quit()
@@ -792,6 +839,8 @@ class RelicScannerApp:
     def run(self) -> None:
         if self.overlay is not None:
             self.overlay.start()
+        if self.builds_popup is not None:
+            self.builds_popup.start()
         self._poll_id = self.root.after(60, self._poll_ui_queue)
         try:
             self.root.mainloop()
@@ -802,6 +851,8 @@ class RelicScannerApp:
                 except tk.TclError:
                     pass
                 self._poll_id = None
+            if self.builds_popup is not None:
+                self.builds_popup.stop()
             if self.overlay is not None:
                 self.overlay.stop()
             try:

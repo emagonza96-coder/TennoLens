@@ -22,6 +22,7 @@ from relicscanner.market import MarketClient, PriceLookupService
 from relicscanner.matching.catalog import ItemCatalog
 from relicscanner.ocr import WARFRAME_UI_THEMES, create_ocr_engine
 from relicscanner.ui.app_window import RelicScannerApp
+from relicscanner.ui.builds_hud import BuildsHudOverlay
 from relicscanner.ui.console import ConsoleUI, PriceFeature, ScanFeature, format_console_slot
 from relicscanner.ui.overlay import PriceOverlay
 from relicscanner.ui.theme import ensure_ico_file
@@ -39,6 +40,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--search-hotkey",
         help="Sobrescribe el atajo del buscador flotante (ej. F9, Ctrl+F9 o '' para desactivar).",
+    )
+    parser.add_argument(
+        "--builds-hotkey",
+        help="Sobrescribe el atajo del consultor de builds en Mejoras (ej. F7 o '' para desactivar).",
     )
     parser.add_argument("--monitor", type=int, help="Sobrescribe el índice del monitor (1 = principal).")
     parser.add_argument("--players", help="Número de jugadores/cartas (auto o 1..4).")
@@ -91,6 +96,7 @@ def _apply_overrides(cfg: AppConfig, args: argparse.Namespace) -> AppConfig:
         cfg,
         hotkey=args.hotkey if args.hotkey is not None else cfg.hotkey,
         search_hotkey=args.search_hotkey.strip() if args.search_hotkey is not None else cfg.search_hotkey,
+        builds_hotkey=args.builds_hotkey.strip() if args.builds_hotkey is not None else cfg.builds_hotkey,
         monitor=args.monitor if args.monitor is not None else cfg.monitor,
         players=players,
         language=args.language if args.language is not None else cfg.language,
@@ -212,6 +218,9 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         ov = app_box[0].overlay if app_box[0] is not None else None
         if cur_cfg.search_hotkey and ov is not None:
             bindings.append((cur_cfg.search_hotkey, ov.open_search))
+        bp = app_box[0].builds_popup if app_box[0] is not None else None
+        if cur_cfg.builds_hotkey and bp is not None:
+            bindings.append((cur_cfg.builds_hotkey, bp.trigger_scan))
         return bindings
 
     def report_hk_err(exc: RuntimeError) -> None:
@@ -228,8 +237,15 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
                 seconds=new_cfg.overlay.seconds,
                 price_mode=new_cfg.market.price_mode,
             )
+        bp = app_box[0].builds_popup if app_box[0] is not None else None
+        if bp is not None:
+            bp.update_settings(monitor_rect=new_mon, hotkey_label=new_cfg.builds_hotkey or "—")
         if tray_box[0] is not None:
-            tray_box[0].update_labels(new_cfg.hotkey, new_cfg.search_hotkey or "—")
+            tray_box[0].update_labels(
+                new_cfg.hotkey,
+                new_cfg.search_hotkey or "—",
+                builds_label=new_cfg.builds_hotkey or "—",
+            )
 
     def test_overlay() -> None:
         ov = app_box[0].overlay if app_box[0] is not None else None
@@ -243,9 +259,10 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         if tray_box[0] is not None:
             cur = session.config
             search_txt = f" · {cur.search_hotkey} buscar" if cur.search_hotkey else ""
+            builds_txt = f" · {cur.builds_hotkey} builds" if cur.builds_hotkey else ""
             tray_box[0].notify(
                 "RelicScanner sigue activo",
-                f"{cur.hotkey} escanear{search_txt}. Clic derecho aquí para abrir o salir.",
+                f"{cur.hotkey} escanear{search_txt}{builds_txt}. Clic derecho aquí para abrir o salir.",
             )
 
     def shutdown_gui() -> None:
@@ -274,7 +291,19 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         on_hide_to_tray=notify_hidden_to_tray,
         icon_path=icon_path,
         overlay=None,
+        builds_suggest_fn=session.suggest_equipment,
+        builds_lookup_fn=session.lookup_builds,
+        builds_detail_fn=session.load_build_detail,
+        builds_scan_fn=session.scan_upgrade_and_list_builds,
     )
+    def set_overlay_pause(reason: str, active: bool) -> None:
+        paused_now = session.set_relic_scanner_paused(reason, active)
+        if app_box[0] is not None:
+            if paused_now:
+                app_box[0].post_status("Escáner de reliquias en pausa temporal (F7/buscar activo).")
+            else:
+                app_box[0].post_status(app_box[0]._ready_footer_text())
+
     app.overlay = PriceOverlay(
         monitor_rect=mon_rect,
         corner=session.config.overlay.corner,
@@ -282,7 +311,19 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         price_mode=session.config.market.price_mode,
         suggest_fn=session.suggest,
         on_search_submit=submit_overlay_search,
+        on_search_active_change=lambda active: set_overlay_pause("search", active),
         master=app.root,
+    )
+    app.builds_popup = BuildsHudOverlay(
+        master=app.root,
+        monitor_rect=mon_rect,
+        suggest_equipment_fn=session.suggest_equipment,
+        lookup_builds_fn=session.lookup_builds,
+        load_detail_fn=session.load_build_detail,
+        scan_upgrade_fn=session.scan_upgrade_and_list_builds,
+        initial_language=session.config.builds_language,
+        scan_hotkey_label=session.config.builds_hotkey or "—",
+        on_active_change=lambda active: set_overlay_pause("builds", active),
     )
     app_box[0] = app
 
@@ -291,6 +332,7 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         on_show=app.show_window,
         on_search=app.overlay.open_search,
         on_scan=on_manual,
+        on_builds=app.builds_popup.trigger_scan,
         on_toggle_auto=lambda: app.post_auto_state(
             session.toggle_auto(not session.config.auto_detect.enabled, on_detect=on_auto)
         ),
@@ -298,6 +340,7 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         is_auto_enabled=lambda: session.config.auto_detect.enabled,
         scan_label=session.config.hotkey,
         search_label=session.config.search_hotkey or "—",
+        builds_label=session.config.builds_hotkey or "—",
     )
     tray_box[0] = tray
     app.has_tray = tray.start()
@@ -308,12 +351,17 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
 
     def warmup_worker() -> None:
         session.warmup()
+        try:
+            session._ensure_builds_backend()
+        except Exception:
+            pass
         if app_box[0] is not None:
             search_hint = session.config.search_hotkey or "la barra"
+            builds_hint = f" / {session.config.builds_hotkey} builds" if session.config.builds_hotkey else ""
             count = session.scan_pipeline.last_catalog_count
             cat_txt = f"{count} ítems · " if count else ""
             app_box[0].post_status(
-                f"Listo · {cat_txt}{session.config.hotkey} escanear / {search_hint} buscar."
+                f"Listo · {cat_txt}{session.config.hotkey} escanear / {search_hint} buscar{builds_hint}."
             )
 
     threading.Thread(target=warmup_worker, daemon=True).start()

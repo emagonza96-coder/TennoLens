@@ -3,13 +3,55 @@
 from __future__ import annotations
 
 import asyncio
+import queue
 import sys
+import threading
 from typing import Any
 
 from PIL import Image
 
 from relicscanner.ocr.base import OcrEngine, OcrResult
 from relicscanner.ocr.preprocess import join_ocr_lines
+
+_WINOCR_QUEUE: queue.Queue[tuple[Any, tuple[Any, ...], Any]] | None = None
+_WINOCR_LOCK = threading.Lock()
+
+
+def _winrt_worker_loop(q: queue.Queue[tuple[Any, tuple[Any, ...], Any]]) -> None:
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    while True:
+        fn, args, done_box = q.get()
+        try:
+            done_box["res"] = fn(loop, *args)
+        except BaseException as exc:
+            done_box["err"] = exc
+        finally:
+            done_box["ev"].set()
+
+
+def _run_in_winrt_thread(fn: Any, *args: Any) -> Any:
+    """Ejecuta llamadas WinRT en un hilo daemon dedicado sin bloquear la salida del proceso."""
+    global _WINOCR_QUEUE
+    with _WINOCR_LOCK:
+        if _WINOCR_QUEUE is None:
+            q: queue.Queue[tuple[Any, tuple[Any, ...], Any]] = queue.Queue()
+            threading.Thread(
+                target=_winrt_worker_loop,
+                args=(q,),
+                name="winocr-worker",
+                daemon=True,
+            ).start()
+            _WINOCR_QUEUE = q
+        q = _WINOCR_QUEUE
+
+    ev = threading.Event()
+    box: dict[str, Any] = {"ev": ev}
+    q.put((fn, args, box))
+    ev.wait()
+    if "err" in box:
+        raise box["err"]
+    return box.get("res")
 
 
 class WindowsOcrEngine(OcrEngine):
@@ -26,10 +68,13 @@ class WindowsOcrEngine(OcrEngine):
 
     def _get_available_tags(self) -> list[str]:
         if self._available_tags is None:
-            from winrt.windows.media.ocr import OcrEngine as WinOcr
+            def _fetch(_loop: asyncio.AbstractEventLoop) -> list[str]:
+                from winrt.windows.media.ocr import OcrEngine as WinOcr
 
-            langs = WinOcr.available_recognizer_languages
-            self._available_tags = [lang.language_tag for lang in langs]
+                langs = WinOcr.available_recognizer_languages
+                return [lang.language_tag for lang in langs]
+
+            self._available_tags = _run_in_winrt_thread(_fetch)
         return self._available_tags
 
     def _pick_tag(self, language: str) -> str | None:
@@ -82,5 +127,8 @@ class WindowsOcrEngine(OcrEngine):
         return OcrResult(text=text, confidence=1.0 if text else 0.0)
 
     def read(self, image: Image.Image, language: str = "auto") -> OcrResult:
-        engine = self._get_engine(language)
-        return asyncio.run(self._recognize_async(image, engine))
+        def _task(loop: asyncio.AbstractEventLoop) -> OcrResult:
+            engine = self._get_engine(language)
+            return loop.run_until_complete(self._recognize_async(image, engine))
+
+        return _run_in_winrt_thread(_task)

@@ -94,6 +94,8 @@ class SettingsForm(tk.Frame):
         self._cooldown_var = tk.StringVar()
         self._hotkey_var = tk.StringVar()
         self._search_hk_var = tk.StringVar()
+        self._builds_hk_var = tk.StringVar()
+        self._builds_lang_var = tk.StringVar()
         self._reg_left = tk.StringVar()
         self._reg_top = tk.StringVar()
         self._reg_right = tk.StringVar()
@@ -118,6 +120,8 @@ class SettingsForm(tk.Frame):
         self._cooldown_var.set(f"{cfg.auto_detect.cooldown_s:g}")
         self._hotkey_var.set(cfg.hotkey)
         self._search_hk_var.set(cfg.search_hotkey)
+        self._builds_hk_var.set(cfg.builds_hotkey)
+        self._builds_lang_var.set(cfg.builds_language)
         self._reg_left.set(f"{cfg.region.left:.3f}")
         self._reg_top.set(f"{cfg.region.top:.3f}")
         self._reg_right.set(f"{cfg.region.right:.3f}")
@@ -184,6 +188,8 @@ class SettingsForm(tk.Frame):
 
         add_field(5, 0, "Atajo escanear:", make_hotkey_picker(self._hotkey_var))
         add_field(5, 1, "Atajo buscador:", make_hotkey_picker(self._search_hk_var))
+        add_field(6, 0, "Atajo builds:", make_hotkey_picker(self._builds_hk_var))
+        add_field(6, 1, "Idioma mods builds:", ttk.Combobox(self, textvariable=self._builds_lang_var, values=["es", "en"], state="readonly"))
 
         reg_frame = tk.LabelFrame(
             self,
@@ -194,7 +200,7 @@ class SettingsForm(tk.Frame):
             padx=10,
             pady=8,
         )
-        reg_frame.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(10, 6))
+        reg_frame.grid(row=7, column=0, columnspan=4, sticky="ew", pady=(10, 6))
 
         for col_idx, (lbl, var) in enumerate(
             [("Izq:", self._reg_left), ("Arr:", self._reg_top), ("Der:", self._reg_right), ("Abj:", self._reg_bottom)]
@@ -242,7 +248,7 @@ class SettingsForm(tk.Frame):
         ).grid(row=2, column=0, columnspan=8, sticky="e")
 
         btns = tk.Frame(self, bg=theme.BG)
-        btns.grid(row=7, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+        btns.grid(row=8, column=0, columnspan=4, sticky="ew", pady=(10, 0))
 
         tk.Label(
             btns, textvariable=self._save_msg_var, bg=theme.BG, fg=theme.GREEN, font=("Segoe UI", 9, "bold")
@@ -262,9 +268,12 @@ class SettingsForm(tk.Frame):
                 players_raw: int | str = "auto" if self._players_var.get() == "auto" else int(self._players_var.get())
                 hk_val = self._hotkey_var.get().strip()
                 shk_val = self._search_hk_var.get().strip()
+                bhk_val = self._builds_hk_var.get().strip()
                 parse_hotkey(hk_val)
                 if shk_val:
                     parse_hotkey(shk_val)
+                if bhk_val:
+                    parse_hotkey(bhk_val)
 
                 selected_label = self._theme_var.get()
                 theme_key = "auto"
@@ -277,9 +286,11 @@ class SettingsForm(tk.Frame):
                     self._cfg,
                     hotkey=hk_val,
                     search_hotkey=shk_val,
+                    builds_hotkey=bhk_val,
                     monitor=m_idx,
                     players=players_raw,
                     language=self._lang_var.get(),
+                    builds_language=self._builds_lang_var.get() or "es",
                     ui_theme=theme_key,
                     region=RegionConfig(
                         left=float(self._reg_left.get()),

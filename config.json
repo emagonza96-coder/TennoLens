@@ -1,9 +1,12 @@
 {
   "hotkey": "F10",
   "search_hotkey": "F9",
+  "builds_hotkey": "F7",
   "monitor": 1,
   "players": "auto",
   "language": "auto",
+  "builds_language": "es",
+  "builds_cache_ttl_s": 1800,
   "ui_theme": "auto",
   "max_captures": 20,
   "region": {
@@ -37,7 +40,7 @@
   "auto_detect": {
     "enabled": true,
     "poll_hz": 4,
-    "cooldown_s": 15,
+    "cooldown_s": 15.0,
     "consecutive_hits": 2,
     "settle_delay_s": 0.2
   },

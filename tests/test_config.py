@@ -99,10 +99,11 @@ def test_load_or_create_and_save_config_roundtrip(tmp_path: Path) -> None:
     assert cfg.hotkey == "F10"
     assert cfg.search_hotkey == "F9"
 
-    updated = AppConfig(hotkey="F8", search_hotkey="F7", language="es", players=3)
+    updated = AppConfig(hotkey="F8", search_hotkey="F7", builds_hotkey="F6", language="es", players=3)
     save_config(updated, cfg_path)
     reloaded = load_config(cfg_path)
     assert reloaded.hotkey == "F8"
     assert reloaded.search_hotkey == "F7"
+    assert reloaded.builds_hotkey == "F6"
     assert reloaded.language == "es"
     assert reloaded.players == 3

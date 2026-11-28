@@ -252,6 +252,7 @@ class PriceOverlay:
         auto_exit_on_hide: bool = False,
         suggest_fn: Callable[[str], list[str]] | None = None,
         on_search_submit: Callable[[str], None] | None = None,
+        on_search_active_change: Callable[[bool], None] | None = None,
         master: tk.Misc | None = None,
     ) -> None:
         self.monitor_rect = monitor_rect or {"left": 0, "top": 0, "width": 1920, "height": 1080}
@@ -266,7 +267,11 @@ class PriceOverlay:
         self._container: tk.Frame | None = None
         self._hide_after_id: str | None = None
         self._poll_after_id: str | None = None
-        self._search_popup = SearchPopup(suggest_fn=suggest_fn, on_submit=on_search_submit)
+        self._search_popup = SearchPopup(
+            suggest_fn=suggest_fn,
+            on_submit=on_search_submit,
+            on_active_change=on_search_active_change,
+        )
         self._interrupted = False
 
     @property

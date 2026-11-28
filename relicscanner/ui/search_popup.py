@@ -19,14 +19,17 @@ class SearchPopup:
         self,
         suggest_fn: Callable[[str], list[str]] | None = None,
         on_submit: Callable[[str], None] | None = None,
+        on_active_change: Callable[[bool], None] | None = None,
     ) -> None:
         self._suggest_fn = suggest_fn
         self._on_submit = on_submit
+        self._on_active_change = on_active_change
         self.win: tk.Toplevel | None = None
         self.suggestions: list[str] = []
         self.selected: int = -1
 
     def close(self) -> None:
+        was_open = self.win is not None
         win = self.win
         self.win = None
         self.suggestions = []
@@ -36,6 +39,8 @@ class SearchPopup:
                 win.destroy()
             except tk.TclError:
                 pass
+        if was_open and self._on_active_change is not None:
+            self._on_active_change(False)
 
     def toggle(self, master: tk.Misc | None, monitor_rect: dict[str, int]) -> None:
         if master is None:
@@ -58,7 +63,7 @@ class SearchPopup:
         self.suggestions = []
         self.selected = -1
 
-        panel = tk.Frame(win, bg=theme.BG, padx=12, pady=10)
+        panel = tk.Frame(win, bg=theme.BG, padx=14, pady=12)
         panel.pack(fill="both", expand=True, padx=1, pady=1)
 
         tk.Label(
@@ -66,9 +71,9 @@ class SearchPopup:
             text="Buscar ítem (ES/EN) · Tab completa · Enter consulta · Esc cierra",
             bg=theme.BG,
             fg=theme.GOLD,
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 10, "bold"),
             anchor="w",
-        ).pack(fill="x", pady=(0, 6))
+        ).pack(fill="x", pady=(0, 8))
 
         entry = tk.Entry(
             panel,
@@ -76,18 +81,18 @@ class SearchPopup:
             fg=theme.TEXT,
             insertbackground=theme.GOLD,
             relief="flat",
-            font=("Segoe UI", 11),
-            bd=6,
+            font=("Segoe UI", 12),
+            bd=7,
         )
         entry.pack(fill="x")
 
         sugg_frame = tk.Frame(panel, bg=theme.BG)
-        sugg_frame.pack(fill="x", pady=(6, 0))
+        sugg_frame.pack(fill="x", pady=(8, 0))
 
         def position_search() -> None:
             win.update_idletasks()
-            width = 430
-            req_h = max(72, win.winfo_reqheight())
+            width = 520
+            req_h = max(84, win.winfo_reqheight())
             mon_left = int(monitor_rect["left"])
             mon_top = int(monitor_rect["top"])
             mon_w = int(monitor_rect["width"])
@@ -173,3 +178,5 @@ class SearchPopup:
                 pass
         win.focus_force()
         entry.focus_set()
+        if self._on_active_change is not None:
+            self._on_active_change(True)

@@ -45,8 +45,9 @@ TPM_NONOTIFY = 0x0080
 _CMD_OPEN = 1
 _CMD_SCAN = 2
 _CMD_SEARCH = 3
-_CMD_TOGGLE_AUTO = 4
-_CMD_QUIT = 5
+_CMD_BUILDS = 4
+_CMD_TOGGLE_AUTO = 5
+_CMD_QUIT = 6
 
 LRESULT = ctypes.c_ssize_t
 WPARAM = ctypes.c_size_t
@@ -103,16 +104,20 @@ class WinTrayIcon:
         is_auto_enabled: Callable[[], bool],
         scan_label: str = "F10",
         search_label: str = "F9",
+        on_builds: Callable[[], None] | None = None,
+        builds_label: str = "F7",
     ) -> None:
         self._icon_path = icon_path
         self._on_show = on_show
         self._on_search = on_search
         self._on_scan = on_scan
+        self._on_builds = on_builds
         self._on_toggle_auto = on_toggle_auto
         self._on_quit = on_quit
         self._is_auto_enabled = is_auto_enabled
         self.scan_label = scan_label
         self.search_label = search_label
+        self.builds_label = builds_label
 
         self._hwnd: wintypes.HWND | None = None
         self._hicon: wintypes.HICON | None = None
@@ -158,9 +163,11 @@ class WinTrayIcon:
             self._nid.dwInfoFlags = NIIF_INFO
             shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(self._nid))
 
-    def update_labels(self, scan_label: str, search_label: str) -> None:
+    def update_labels(self, scan_label: str, search_label: str, builds_label: str | None = None) -> None:
         self.scan_label = scan_label
         self.search_label = search_label
+        if builds_label is not None:
+            self.builds_label = builds_label
         self.refresh_tooltip()
 
     def refresh_tooltip(self) -> None:
@@ -213,6 +220,9 @@ class WinTrayIcon:
             user32.AppendMenuW(hmenu, MF_STRING, _CMD_OPEN, "Abrir RelicScanner")
             user32.AppendMenuW(hmenu, MF_STRING, _CMD_SCAN, f"Escanear ahora ({self.scan_label})")
             user32.AppendMenuW(hmenu, MF_STRING, _CMD_SEARCH, f"Buscar ítem ({search_lbl})")
+            if self._on_builds is not None:
+                builds_lbl = self.builds_label or "—"
+                user32.AppendMenuW(hmenu, MF_STRING, _CMD_BUILDS, f"Builds desde Mejoras ({builds_lbl})")
             user32.AppendMenuW(hmenu, auto_flags, _CMD_TOGGLE_AUTO, "Auto-detección activa")
             user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
             user32.AppendMenuW(hmenu, MF_STRING, _CMD_QUIT, "Salir")
@@ -242,6 +252,8 @@ class WinTrayIcon:
             threading.Thread(target=self._on_scan, daemon=True).start()
         elif cmd == _CMD_SEARCH:
             self._on_search()
+        elif cmd == _CMD_BUILDS and self._on_builds is not None:
+            threading.Thread(target=self._on_builds, daemon=True).start()
         elif cmd == _CMD_TOGGLE_AUTO:
             self._on_toggle_auto()
             self.refresh_tooltip()
