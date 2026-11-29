@@ -43,4 +43,5 @@ jobs:
           name: RelicScanner Beta ${{ github.ref_name }}
           body_path: packaging/RELEASE_NOTES.md
           prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') }}
+          overwrite_files: true
           files: dist\RelicScanner-Setup-Beta.exe
