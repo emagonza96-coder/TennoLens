@@ -4,9 +4,9 @@
 
 Herramienta **100 % externa y pasiva** para Warframe en PC que ofrece tres ayudas en tiempo real sin tocar archivos internos, memoria ni procesos del juego:
 
-1. **Precios de reliquias (`F10` / automático)**: lee tus recompensas al terminar una fisura y muestra su valor en platino (`pl`) y ducados (`duc`).
+1. **Precios de reliquias (`F10` / automático)**: lee tus recompensas (solo drops reales de reliquias: partes/planos Prime y drops Réquiem) al terminar una fisura y muestra su valor en platino (`pl`) y ducados (`duc`).
 2. **Buscador rápido de mercado (`F9`)**: barra flotante sobre el juego para consultar cualquier ítem prime, mod o set en segundos.
-3. **Overlay pasivo de Builds en el Arsenal (`F7`)**: detecta tu Warframe o arma en la pantalla de **Mejoras**, consulta builds recomendadas en Arsenyx y las proyecta alineadas según las polaridades de tus ranuras vacías.
+3. **Overlay pasivo de Builds en el Arsenal (`F7`)**: detecta tu Warframe o arma en la pantalla de **Mejoras**, consulta builds recomendadas en Arsenyx, muestra variantes similares de arma y las proyecta alineadas según las polaridades de tus ranuras vacías.
 
 ---
 
@@ -103,6 +103,8 @@ Si prefieres ejecutarlo desde consola (para ver logs o usar banderas CLI):
 
 1. Abre la pantalla **Mejoras** de tu Warframe o arma en Warframe y pulsa **`F7`** (o **`Esc`** para cerrar/abrir según estado).
 2. RelicScanner lee el título del ítem y su capacidad (`X/Y`), consulta builds en `api.arsenyx.com/builds` (mostrando el autor `por <autor>`) y abre un HUD compacto a la izquierda:
+   - Incluye una **barra de búsqueda editable** con autocompletado dentro del mismo overlay (`Tab` / `Enter`) por si quieres corregir el nombre o buscar otro equipo al instante.
+   - Si el equipo tiene **variantes similares** (ej. `Cedo` / `Cedo Prime`, `Plasmor Arca` / `Plasmor Arca Tenet`), muestra un mini scroll horizontal para cambiar entre ellas conservando tus polaridades.
    - Navega hasta **24 builds** con las teclas **`1`–`5`**, la rueda del ratón o la barra de desplazamiento.
    - Si la build tiene **variantes**, muévete entre ellas con los botones **`‹` / `›`** o haciendo scroll horizontal.
    - Cambia entre nombres de mods en **Español / Inglés** directamente desde el botón `Mods: ES/EN`.
@@ -119,6 +121,7 @@ Si prefieres ejecutarlo desde consola (para ver logs o usar banderas CLI):
 - **`Builds`**: explorador completo de builds dentro de la aplicación (con créditos, notas y filtros) sin necesidad de estar en partida.
 - **`Configuración`**: elige el monitor objetivo, prueba el encuadre visual (**Probar encuadre**), cambia los atajos, selecciona el idioma (`auto`, `es`, `en`) o ajusta el **Tema UI de Warframe** (`auto` o paleta manual) para optimizar la lectura OCR.
 - **Cerrar (`X`)**: minimiza la aplicación a la **bandeja del sistema** (junto al reloj de Windows) para que siga funcionando en segundo plano; haz clic derecho en el icono para restaurar o salir por completo.
+- **Actualizador integrado**: comprueba nuevas versiones en GitHub Releases al iniciar (o con el botón **Buscar actualización**), permite ver las notas de la versión y descarga/instala el nuevo instalador automáticamente si ejecutas la versión empaquetada (`.exe`).
 
 ---
 
@@ -175,6 +178,7 @@ Opciones disponibles:
 | `builds_language` | `"es"` | Idioma mostrado para mods y arcanos en builds (`es`, `en`) |
 | `ui_theme` | `"auto"` | Tema de interfaz de Warframe para optimizar OCR (`auto` o tema específico) |
 | `builds_cache_ttl_s` | `1800` | Tiempo de caché local en segundos para consultas de builds |
+| `auto_check_updates` | `true` | Comprueba nuevas versiones en GitHub Releases al iniciar |
 | `max_captures` | `20` | Límite de capturas PNG rotativas en `captures/` |
 | `ocr_engine` | `"auto"` | Motor OCR (`auto`, `winocr`, `rapidocr`) |
 | `overlay` | `top-right`, `8`s | Esquina para vista compacta y duración |
@@ -198,7 +202,7 @@ iscc packaging\RelicScanner.iss
 
 - `relicscanner/builds/`: cliente de Arsenyx, catálogo ES/EN (PublicExport), detector/alineador de polaridades y OCR de pantalla de Mejoras.
 - `relicscanner/capture/`: captura de pantalla DPI-aware, rotación de capturas, detector automático y atajos globales.
-- `relicscanner/core/`: configuración, registro modular, pipeline de escaneo y sesión (`runtime.py`).
+- `relicscanner/core/`: configuración, registro modular, actualizador (`updater.py`), pipeline de escaneo y sesión (`runtime.py`).
 - `relicscanner/layout/`: cálculo de ranuras `1p`–`4p` y métricas compartidas de cartas.
 - `relicscanner/ocr/`: preprocesado multi-tema y motores OCR (`winocr`, `rapidocr`).
 - `relicscanner/matching/`: catálogo bilingüe, normalización y sugerencias difusas/por prefijo.
