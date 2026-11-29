@@ -180,6 +180,7 @@ class BuildsHudOverlay:
         lookup_builds_fn: Callable[[str], tuple[EquipmentMatch, list[BuildSummary], list[EquipmentItem]]],
         load_detail_fn: Callable[[str], BuildDetail],
         scan_upgrade_fn: Callable[[], tuple[UpgradeScanResult, list[BuildSummary], list[EquipmentItem]]],
+        variants_fn: Callable[[EquipmentItem | None], list[EquipmentItem]] | None = None,
         initial_language: str = "es",
         scan_hotkey_label: str = "F7",
         on_active_change: Callable[[bool], None] | None = None,
@@ -190,6 +191,7 @@ class BuildsHudOverlay:
         self._lookup_fn = lookup_builds_fn
         self._load_detail_fn = load_detail_fn
         self._scan_upgrade_fn = scan_upgrade_fn
+        self._variants_fn = variants_fn
         self.language = initial_language if initial_language in {"es", "en"} else "es"
         self._scan_hotkey_label = scan_hotkey_label
         self._on_active_change = on_active_change
@@ -202,11 +204,13 @@ class BuildsHudOverlay:
         self._panel_body: tk.Frame | None = None
         self._status_lbl: tk.Label | None = None
         self._slots_win: tk.Toplevel | None = None
+        self._search_entry: tk.Entry | None = None
 
         self.user_capacity: int | None = None
         self.slot_polarities: dict[str, str | None] = {}
         self.current_match: EquipmentMatch | None = None
         self.current_builds: list[BuildSummary] = []
+        self.current_variants: list[EquipmentItem] = []
         self.current_detail: BuildDetail | None = None
         self.current_variant_idx: int = 0
 
@@ -253,6 +257,7 @@ class BuildsHudOverlay:
                     pass
         self._panel_body = None
         self._status_lbl = None
+        self._search_entry = None
         self._notify_active(False)
 
     def _clear_slots_overlay(self) -> None:
@@ -372,19 +377,244 @@ class BuildsHudOverlay:
         ).pack(fill="x", pady=6)
         self._reposition_panel()
 
+    def _resolve_variants(self, item: EquipmentItem | None) -> list[EquipmentItem]:
+        if item is None or self._variants_fn is None:
+            return []
+        try:
+            return list(self._variants_fn(item))
+        except Exception:
+            return []
+
     def apply_scan_result(
         self,
         scan: UpgradeScanResult,
         builds: list[BuildSummary],
         suggestions: list[EquipmentItem],
+        variants: list[EquipmentItem] | None = None,
     ) -> None:
         self.user_capacity = scan.capacity_max
         self.slot_polarities = dict(scan.slot_polarities)
         self.current_match = scan.match
         self.current_builds = list(builds)
+        self.current_variants = (
+            list(variants) if variants is not None else self._resolve_variants(scan.match.item)
+        )
         self.current_detail = None
         self._clear_slots_overlay()
         self._render_top_list(scan.match, builds, suggestions, scan.parsed_name or scan.raw_header)
+
+    def _render_inline_search(
+        self,
+        body: tk.Frame,
+        initial_text: str,
+        initial_suggestions: list[EquipmentItem],
+        highlight_cta: bool,
+    ) -> None:
+        """Barra editable dentro del overlay con autocompletado para corregir o buscar equipo."""
+        entry_var = tk.StringVar(value=initial_text.strip())
+        row = tk.Frame(body, bg=theme.BG)
+        row.pack(fill="x", pady=(0, 4))
+        ent = tk.Entry(
+            row,
+            textvariable=entry_var,
+            bg=theme.CARD_BG,
+            fg=theme.TEXT,
+            insertbackground=theme.GOLD,
+            relief="flat",
+            font=("Segoe UI", 9),
+            bd=4,
+        )
+        ent.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self._search_entry = ent
+
+        sugg_wrap = tk.Frame(body, bg=theme.BG)
+        sugg_items: list[EquipmentItem] = []
+
+        def clear_sugg() -> None:
+            sugg_items.clear()
+            for child in sugg_wrap.winfo_children():
+                child.destroy()
+            sugg_wrap.pack_forget()
+
+        def render_sugg(items: list[EquipmentItem]) -> None:
+            for child in sugg_wrap.winfo_children():
+                child.destroy()
+            sugg_items[:] = items[:4]
+            if not sugg_items:
+                sugg_wrap.pack_forget()
+                self._reposition_panel()
+                return
+            if not sugg_wrap.winfo_manager():
+                sugg_wrap.pack(fill="x", pady=(0, 4), after=row)
+            for item in sugg_items:
+                tk.Button(
+                    sugg_wrap,
+                    text=item.display_name(self.language),
+                    command=lambda u=item.unique_name: (clear_sugg(), self._run_lookup_async(u, preserve_context=True)),
+                    bg=theme.CARD_BG,
+                    fg=theme.GOLD,
+                    relief="flat",
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                    padx=7,
+                    pady=2,
+                    cursor="hand2",
+                ).pack(fill="x", pady=1)
+            self._reposition_panel()
+
+        def do_search(_e: Any = None) -> None:
+            q = entry_var.get().strip()
+            clear_sugg()
+            if q:
+                self._run_lookup_async(q, preserve_context=True)
+
+        def on_key(event: tk.Event[Any]) -> None:
+            if event.keysym in {"Return", "Escape", "Tab", "Up", "Down"}:
+                return
+            q = entry_var.get().strip()
+            if len(q) < 2:
+                clear_sugg()
+                self._reposition_panel()
+                return
+            try:
+                items = self._suggest_fn(q)
+            except Exception:
+                items = []
+            render_sugg(items)
+
+        def on_tab(_e: Any) -> str:
+            if sugg_items:
+                entry_var.set(sugg_items[0].display_name(self.language))
+                ent.icursor("end")
+                clear_sugg()
+                self._reposition_panel()
+            return "break"
+
+        def on_entry_esc(_e: Any) -> str | None:
+            if sugg_items:
+                clear_sugg()
+                self._reposition_panel()
+                return "break"
+            return None
+
+        ent.bind("<KeyRelease>", on_key)
+        ent.bind("<Return>", do_search)
+        ent.bind("<Tab>", on_tab)
+        ent.bind("<Escape>", on_entry_esc)
+
+        tk.Button(
+            row,
+            text="Buscar",
+            command=do_search,
+            bg=theme.GOLD if highlight_cta else theme.SURFACE_ALT,
+            fg="#111827" if highlight_cta else theme.GOLD,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=9,
+            pady=3,
+            cursor="hand2",
+        ).pack(side="right")
+
+        if initial_suggestions:
+            render_sugg(initial_suggestions)
+
+    def _render_equipment_variants_bar(
+        self,
+        body: tk.Frame,
+        variants: list[EquipmentItem],
+        active_unique: str | None,
+    ) -> None:
+        """Mini scroll horizontal de botones para cambiar entre variantes del arma/Warframe."""
+        if len(variants) <= 1:
+            return
+        v_outer = tk.Frame(body, bg=theme.BG)
+        v_outer.pack(fill="x", pady=(0, 5))
+
+        hdr_row = tk.Frame(v_outer, bg=theme.BG)
+        hdr_row.pack(fill="x", pady=(0, 2))
+        tk.Label(
+            hdr_row,
+            text=f"Variantes similares ({len(variants)}):",
+            bg=theme.BG,
+            fg=theme.MUTED,
+            font=("Segoe UI", 8),
+            anchor="w",
+        ).pack(side="left")
+
+        v_bar_row = tk.Frame(v_outer, bg=theme.BG)
+        v_bar_row.pack(fill="x")
+
+        v_canvas = tk.Canvas(v_bar_row, bg=theme.BG, highlightthickness=0, height=24)
+        v_hbar = SlimScrollbar(v_outer, orient="horizontal", command=v_canvas.xview, thickness=4)
+        v_canvas.configure(xscrollcommand=v_hbar.set)
+
+        tk.Button(
+            v_bar_row,
+            text="‹",
+            command=lambda: v_canvas.xview_scroll(-2, "units"),
+            bg=theme.SURFACE_ALT,
+            fg=theme.GOLD,
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+            padx=5,
+            pady=0,
+            cursor="hand2",
+        ).pack(side="left", padx=(0, 3))
+        v_canvas.pack(side="left", fill="x", expand=True)
+        tk.Button(
+            v_bar_row,
+            text="›",
+            command=lambda: v_canvas.xview_scroll(2, "units"),
+            bg=theme.SURFACE_ALT,
+            fg=theme.GOLD,
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+            padx=5,
+            pady=0,
+            cursor="hand2",
+        ).pack(side="left", padx=(3, 0))
+        v_hbar.pack(fill="x", pady=(2, 0))
+
+        v_inner = tk.Frame(v_canvas, bg=theme.BG)
+        v_canvas.create_window((0, 0), window=v_inner, anchor="nw")
+        v_inner.bind("<Configure>", lambda _e: v_canvas.configure(scrollregion=v_canvas.bbox("all")))
+
+        def on_wheel(event: tk.Event[Any]) -> None:
+            if event.delta:
+                v_canvas.xview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        v_canvas.bind("<MouseWheel>", on_wheel)
+        v_inner.bind("<MouseWheel>", on_wheel)
+
+        active_btn: tk.Button | None = None
+        for item in variants:
+            active = active_unique is not None and item.unique_name == active_unique
+            btn = tk.Button(
+                v_inner,
+                text=format_slot_short_name(item.display_name(self.language), 24),
+                command=lambda u=item.unique_name: self._run_lookup_async(u, preserve_context=True),
+                bg=theme.GOLD if active else theme.SURFACE_ALT,
+                fg="#111827" if active else theme.TEXT,
+                relief="flat",
+                font=("Segoe UI", 8, "bold"),
+                padx=7,
+                pady=2,
+                cursor="hand2",
+            )
+            btn.pack(side="left", padx=(0, 4))
+            btn.bind("<MouseWheel>", on_wheel)
+            if active:
+                active_btn = btn
+
+        if active_btn is not None:
+            def _focus_active() -> None:
+                v_canvas.update_idletasks()
+                tot_w = max(1, v_inner.winfo_reqwidth())
+                bx = active_btn.winfo_x()
+                if bx > 40:
+                    v_canvas.xview_moveto(max(0.0, min(1.0, (bx - 24) / tot_w)))
+
+            v_canvas.after_idle(_focus_active)
 
     def _render_top_list(
         self,
@@ -393,19 +623,25 @@ class BuildsHudOverlay:
         suggestions: list[EquipmentItem],
         raw_hint: str,
     ) -> None:
+        self._search_entry = None
         body = self._clear_body()
         cap_txt = f" · {self.user_capacity}/{self.user_capacity}" if self.user_capacity else ""
 
         if match.item is None or match.status == "unrecognized":
             if self._status_lbl is not None:
                 self._status_lbl.configure(text=f"No detectado{cap_txt}")
-            self._render_manual_fallback(body, suggestions, raw_hint)
+            self._render_inline_search(body, raw_hint, suggestions, highlight_cta=True)
             self._reposition_panel()
             return
 
         eq_name = match.display_name(self.language)
         if self._status_lbl is not None:
             self._status_lbl.configure(text=f"Top Builds · {eq_name} ({len(builds)}){cap_txt}")
+
+        self._render_inline_search(body, eq_name, [], highlight_cta=False)
+        variants = self.current_variants or self._resolve_variants(match.item)
+        self.current_variants = variants
+        self._render_equipment_variants_bar(body, variants, match.item.unique_name)
 
         if not builds:
             tk.Label(
@@ -415,7 +651,7 @@ class BuildsHudOverlay:
                 fg=theme.MUTED,
                 font=("Segoe UI", 9),
                 anchor="w",
-            ).pack(fill="x", pady=(4, 8))
+            ).pack(fill="x", pady=(2, 6))
             q = quote(match.item.name_en or eq_name)
             row = tk.Frame(body, bg=theme.BG)
             row.pack(fill="x")
@@ -455,15 +691,16 @@ class BuildsHudOverlay:
             fg=theme.MUTED,
             font=("Segoe UI", 8),
             anchor="w",
-        ).pack(fill="x", pady=(0, 5))
+        ).pack(fill="x", pady=(0, 4))
 
         _, _, _, max_h = compute_hud_panel_geometry(self.monitor_rect)
-        list_h = max(72, min(max_h - 68, len(builds) * 52 + 4))
+        reserved_h = 152 if len(variants) > 1 else 104
+        list_h = max(72, min(max_h - reserved_h, len(builds) * 50 + 4))
         scroll_wrap = tk.Frame(body, bg=theme.BG)
         scroll_wrap.pack(fill="both", expand=True)
 
         canvas = tk.Canvas(scroll_wrap, bg=theme.BG, highlightthickness=0, height=list_h)
-        if len(builds) > 4:
+        if len(builds) > 3 or list_h < len(builds) * 50:
             vbar = SlimScrollbar(scroll_wrap, orient="vertical", command=canvas.yview, thickness=6)
             canvas.configure(yscrollcommand=vbar.set)
             vbar.pack(side="right", fill="y", padx=(4, 0))
@@ -530,75 +767,35 @@ class BuildsHudOverlay:
 
         self._reposition_panel()
 
-    def _render_manual_fallback(
-        self,
-        body: tk.Frame,
-        suggestions: list[EquipmentItem],
-        raw_hint: str,
-    ) -> None:
-        entry_var = tk.StringVar(value=raw_hint.strip())
-        row = tk.Frame(body, bg=theme.BG)
-        row.pack(fill="x", pady=(4, 6))
-        ent = tk.Entry(
-            row,
-            textvariable=entry_var,
-            bg=theme.CARD_BG,
-            fg=theme.TEXT,
-            insertbackground=theme.GOLD,
-            relief="flat",
-            font=("Segoe UI", 10),
-            bd=5,
-        )
-        ent.pack(side="left", fill="x", expand=True, padx=(0, 6))
-
-        def do_search(_e: Any = None) -> None:
-            q = entry_var.get().strip()
-            if q:
-                self._run_lookup_async(q)
-
-        ent.bind("<Return>", do_search)
-        tk.Button(
-            row,
-            text="Buscar",
-            command=do_search,
-            bg=theme.GOLD,
-            fg="#111827",
-            relief="flat",
-            font=("Segoe UI", 9, "bold"),
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        ).pack(side="right")
-
-        for item in suggestions[:5]:
-            tk.Button(
-                body,
-                text=item.display_name(self.language),
-                command=lambda u=item.unique_name: self._run_lookup_async(u),
-                bg=theme.CARD_BG,
-                fg=theme.GOLD,
-                relief="flat",
-                font=("Segoe UI", 9),
-                anchor="w",
-                padx=8,
-                pady=4,
-                cursor="hand2",
-            ).pack(fill="x", pady=1)
-
     def _pick_by_index(self, idx: int) -> None:
         if self.current_detail is not None:
+            return
+        if self._panel_win is not None and isinstance(self._panel_win.focus_get(), tk.Entry):
             return
         if 0 <= idx < min(5, len(self.current_builds)):
             self._open_detail_async(self.current_builds[idx].slug)
 
-    def _run_lookup_async(self, query_or_unique: str) -> None:
-        self.slot_polarities = {}
+    def _run_lookup_async(self, query_or_unique: str, preserve_context: bool = False) -> None:
+        if not preserve_context:
+            self.slot_polarities = {}
+        prev_kind = (
+            resolve_slot_layout_kind(self.current_match.item.category, {})
+            if self.current_match is not None and self.current_match.item is not None
+            else None
+        )
         self._set_loading("Buscando en Arsenyx...")
 
         def worker() -> None:
             try:
                 match, builds, sugg = self._lookup_fn(query_or_unique)
-                self._queue.put(("lookup_done", (match, builds, sugg)))
+                variants = self._resolve_variants(match.item)
+                new_kind = (
+                    resolve_slot_layout_kind(match.item.category, {})
+                    if match.item is not None
+                    else None
+                )
+                keep_pol = preserve_context and (prev_kind is None or new_kind == prev_kind)
+                self._queue.put(("lookup_done", (match, builds, sugg, variants, keep_pol)))
             except Exception as exc:
                 self._queue.put(("scan_err", str(exc)))
 
@@ -972,7 +1169,8 @@ class BuildsHudOverlay:
     def _run_scan_worker(self) -> None:
         try:
             scan, builds, sugg = self._scan_upgrade_fn()
-            self._queue.put(("scan_done", (scan, builds, sugg)))
+            variants = self._resolve_variants(scan.match.item)
+            self._queue.put(("scan_done", (scan, builds, sugg, variants)))
         except Exception as exc:
             self._queue.put(("scan_err", str(exc)))
 
@@ -985,12 +1183,15 @@ class BuildsHudOverlay:
                     self._set_loading("Leyendo Mejoras...")
                     threading.Thread(target=self._run_scan_worker, daemon=True).start()
                 elif kind == "scan_done":
-                    scan, builds, sugg = payload
-                    self.apply_scan_result(scan, builds, sugg)
+                    scan, builds, sugg, variants = payload
+                    self.apply_scan_result(scan, builds, sugg, variants=variants)
                 elif kind == "lookup_done":
-                    match, builds, sugg = payload
+                    match, builds, sugg, variants, keep_pol = payload
+                    if not keep_pol:
+                        self.slot_polarities = {}
                     self.current_match = match
                     self.current_builds = list(builds)
+                    self.current_variants = list(variants)
                     self.current_detail = None
                     self._render_top_list(match, builds, sugg, match.raw_text)
                 elif kind == "detail_done":

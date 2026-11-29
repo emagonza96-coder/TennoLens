@@ -111,3 +111,73 @@ def test_relic_scanner_pauses_while_builds_or_search_active(tmp_path: Path) -> N
     # Al cerrar "builds", se reanuda el detector automáticamente.
     assert session.set_relic_scanner_paused("builds", False) is False
     assert det.is_paused is False
+
+
+def test_relic_scanner_filters_out_mods_while_manual_search_keeps_full_catalog(tmp_path: Path) -> None:
+    from PIL import Image
+    from relicscanner.core.pipeline import CaptureResult
+    from relicscanner.matching.catalog import is_relic_reward_item
+    from relicscanner.ocr.base import OcrResult
+
+    class _MixedCatalog:
+        def load(self, force_refresh: bool = False) -> list[CatalogItem]:
+            return [
+                CatalogItem("lavos_prime_chassis_blueprint", "Lavos Prime Chassis Blueprint", "Plano de Chasis De Lavos Prime"),
+                CatalogItem("lavos_prime_set", "Lavos Prime Set", "Set de Lavos Prime"),
+                CatalogItem("fass", "Fass", "Fass"),
+                CatalogItem("ayatan_amber_star", "Ayatan Amber Star", "Estrella Ayatan Ámbar"),
+                CatalogItem("primed_flow", "Primed Flow", "Flujo Prime"),
+                CatalogItem("primed_ravage", "Primed Ravage", "Destrozar Prime"),
+                CatalogItem("vitality", "Vitality", "Vitalidad"),
+            ]
+
+    assert is_relic_reward_item(CatalogItem("primed_flow", "Primed Flow", "Flujo Prime")) is False
+    assert is_relic_reward_item(CatalogItem("lavos_prime_set", "Lavos Prime Set", "Set de Lavos Prime")) is False
+    assert is_relic_reward_item(CatalogItem("fass", "Fass", "Fass")) is True
+
+    strip_path = tmp_path / "latest.png"
+    Image.new("RGB", (600, 120), (10, 10, 14)).save(strip_path)
+
+    class _FakeCapturer(_DummyCapturer):
+        def capture(self, monitor: int, region: object, output_dir: Path, save_full: bool = False, max_captures: int = 20):
+            return CaptureResult(strip_path, strip_path, None, None, {"left": 0, "top": 0, "width": 600, "height": 120}, __import__("datetime").datetime.now())
+
+    class _ModsOcr:
+        is_language_specific = False
+
+        def read(self, image: Image.Image, language: str = "auto") -> OcrResult:
+            return OcrResult("Flujo Prime", 1.0)
+
+    cfg_path = tmp_path / "cfg_mix.json"
+    cfg = AppConfig(captures_dir=tmp_path / "captures", cache_dir=tmp_path / "cache", auto_detect=AutoDetectConfig(enabled=False))
+    save_config(cfg, cfg_path)
+    pipe = ScanPipeline(cfg, _FakeCapturer(), ocr_engine=_ModsOcr(), catalog=_MixedCatalog())  # type: ignore[arg-type]
+    session = ScannerSession(cfg, cfg_path, _FakeCapturer(), pipe, no_auto_detect=True)  # type: ignore[arg-type]
+
+    relic_matcher = pipe._ensure_matcher()
+    assert relic_matcher.match("Flujo Prime", language="es").status == "unrecognized"
+    assert relic_matcher.match("Destrozar Prime", language="es").status == "unrecognized"
+    assert relic_matcher.match("Vitalidad", language="es").status == "unrecognized"
+    set_res = relic_matcher.match("Set de Lavos Prime", language="es")
+    assert set_res.item is None or set_res.item.url_name != "lavos_prime_set"
+    assert relic_matcher.match("Fass", language="es").status == "accepted"
+    assert relic_matcher.match("Plano de Chasis De Lavos Prime", language="es").status == "accepted"
+    assert relic_matcher.match("Plano de Adaptador Exilus de Arma", language="es").status == "non_tradable"
+
+    # El buscador F9 / manual sigue encontrando mods sin problema.
+    manual_slots, _ = session.lookup_manual("Flujo Prime")
+    assert manual_slots[0].match.status == "accepted"
+    assert manual_slots[0].match.item is not None
+    assert manual_slots[0].match.item.url_name == "primed_flow"
+    assert "Flujo Prime" in session.suggest("Flujo")
+
+    # Auto-detección sobre una pantalla con solo mods no dispara overlay ni resultados.
+    triggered = {"matched": False, "complete": False}
+    res = session.execute_scan(
+        "auto",
+        detected_players=2,
+        on_matched=lambda _m: triggered.__setitem__("matched", True),
+        on_complete=lambda _c, _s, _l: triggered.__setitem__("complete", True),
+    )
+    assert res == []
+    assert triggered == {"matched": False, "complete": False}

@@ -321,6 +321,7 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         lookup_builds_fn=session.lookup_builds,
         load_detail_fn=session.load_build_detail,
         scan_upgrade_fn=session.scan_upgrade_and_list_builds,
+        variants_fn=session.equipment_variants,
         initial_language=session.config.builds_language,
         scan_hotkey_label=session.config.builds_hotkey or "—",
         on_active_change=lambda active: set_overlay_pause("builds", active),

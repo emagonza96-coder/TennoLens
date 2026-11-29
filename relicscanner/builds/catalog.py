@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -19,6 +20,59 @@ from relicscanner.matching.matcher import normalize_text
 PUBLIC_EXPORT_BASE = "https://browse.wf/warframe-public-export-plus"
 DEFAULT_BUILDS_CATALOG_TTL_S = 86400
 USER_AGENT = "RelicScanner/0.1 (+passive-external)"
+
+_VARIANT_AFFIXES = frozenset(
+    {
+        "prime",
+        "umbra",
+        "kuva",
+        "tenet",
+        "coda",
+        "vandal",
+        "wraith",
+        "prisma",
+        "dex",
+        "mk1",
+        "sancti",
+        "rakta",
+        "secura",
+        "synoid",
+        "telos",
+        "vaykor",
+        "mara",
+        "carmine",
+        "dragon",
+        "mutalist",
+        "mutalista",
+        "proboscis",
+    }
+)
+_IGNORED_NOISE_TOKENS = _VARIANT_AFFIXES | {"de", "the", "of"}
+
+
+def equipment_base_key(name_en: str) -> str:
+    """Normaliza el nombre base de un equipo eliminando prefijos/sufijos de variante."""
+    tokens = [
+        tok
+        for tok in re.split(r"[\s\-]+", normalize_text(name_en))
+        if tok and tok not in _VARIANT_AFFIXES
+    ]
+    return " ".join(tokens)
+
+
+def _variant_sort_key(item: "EquipmentItem") -> tuple[int, int, int, str]:
+    tokens = [tok for tok in re.split(r"[\s\-]+", normalize_text(item.name_en)) if tok]
+    affixes = [tok for tok in tokens if tok in _VARIANT_AFFIXES]
+    affix_set = set(affixes)
+    if not affixes:
+        tier = 0
+    elif "prime" in affix_set:
+        tier = 1
+    elif affix_set & {"kuva", "tenet", "coda"}:
+        tier = 2
+    else:
+        tier = 3
+    return (len(affixes), tier, 0 if item.name_en == item.name_es else 1, item.name_en.lower())
 
 
 @dataclass(frozen=True)
@@ -350,6 +404,24 @@ class BuildsCatalog:
         entry = self._arcanes.get(unique_name)
         return entry.display_name(language) if entry is not None else fallback_en
 
+    def get_equipment_variants(self, item: EquipmentItem | None) -> list[EquipmentItem]:
+        """Devuelve variantes de la misma familia (ej. Arca Plasmor / Tenet Arca Plasmor)."""
+        if item is None:
+            return []
+        self.ensure_loaded()
+        base = equipment_base_key(item.name_en)
+        if not base:
+            return []
+        by_unique: dict[str, EquipmentItem] = {}
+        for cand in self._equipment:
+            if cand.category != item.category:
+                continue
+            if equipment_base_key(cand.name_en) == base:
+                by_unique[cand.unique_name] = cand
+        if len(by_unique) <= 1:
+            return []
+        return sorted(by_unique.values(), key=_variant_sort_key)
+
     def match_equipment(
         self,
         raw_text: str,
@@ -362,10 +434,9 @@ class BuildsCatalog:
         if not norm:
             return EquipmentMatch(raw_text=raw_text, normalized_text="", item=None, score=0.0, status="unrecognized")
 
-        q_tokens = set(norm.split())
-        best_item: EquipmentItem | None = None
-        best_lang: str | None = None
-        best_score = 0.0
+        q_tokens = norm.split()
+        q_core = [tok for tok in q_tokens if tok not in _IGNORED_NOISE_TOKENS]
+        q_mods = {tok for tok in q_tokens if tok in _VARIANT_AFFIXES}
 
         for item, lang, cand_norm in self._search_index:
             if language != "auto" and lang != language:
@@ -379,12 +450,68 @@ class BuildsCatalog:
                     status="accepted",
                     matched_language=lang,
                 )
-            ratio = difflib.SequenceMatcher(None, norm, cand_norm).ratio()
-            cand_tokens = set(cand_norm.split())
-            if q_tokens and q_tokens.issubset(cand_tokens):
-                # Favorece coincidencias exactas de palabra cuando el OCR recortó un sufijo.
-                token_bonus = 0.78 + 0.18 * (len(q_tokens) / max(1, len(cand_tokens)))
-                ratio = max(ratio, token_bonus)
+
+        # Evita aceptar palabras sueltas de variante como 'PRIME' o 'TENET' sin nombre base.
+        if not q_core:
+            return EquipmentMatch(
+                raw_text=raw_text,
+                normalized_text=norm,
+                item=None,
+                score=0.0,
+                status="unrecognized",
+            )
+
+        best_item: EquipmentItem | None = None
+        best_lang: str | None = None
+        best_score = 0.0
+
+        for item, lang, cand_norm in self._search_index:
+            if language != "auto" and lang != language:
+                continue
+            cand_tokens = cand_norm.split()
+            cand_core = [tok for tok in cand_tokens if tok not in _IGNORED_NOISE_TOKENS]
+            cand_mods = {tok for tok in cand_tokens if tok in _VARIANT_AFFIXES}
+
+            seq_ratio = difflib.SequenceMatcher(None, norm, cand_norm).ratio()
+            token_score = 0.0
+            strong_hits = 0
+
+            if cand_core:
+                qt_scores: list[float] = []
+                for qt in q_core:
+                    best_t = 0.0
+                    for ct in cand_core:
+                        if qt == ct:
+                            best_t = 1.0
+                            break
+                        if abs(len(qt) - len(ct)) <= 3:
+                            sim = difflib.SequenceMatcher(None, qt, ct).ratio()
+                            if sim > best_t:
+                                best_t = sim
+                    qt_scores.append(best_t)
+                strong_hits = sum(1 for sc in qt_scores if sc >= 0.78)
+                avg_qt = sum(qt_scores) / len(q_core)
+                core_cov = strong_hits / len(cand_core)
+
+                if q_mods:
+                    if q_mods == cand_mods:
+                        mod_adj = 0.05
+                    elif q_mods.issubset(cand_mods):
+                        mod_adj = 0.02
+                    else:
+                        mod_adj = -0.10
+                else:
+                    mod_adj = -0.04 if cand_mods else 0.02
+
+                if strong_hits == len(q_core):
+                    token_score = min(0.95, 0.72 + 0.13 * avg_qt + 0.08 * core_cov + mod_adj)
+                elif strong_hits >= 1:
+                    token_score = min(0.82, 0.50 + 0.16 * (strong_hits / len(q_core)) + 0.08 * core_cov + mod_adj)
+
+            if strong_hits == 0:
+                seq_ratio *= 0.85
+
+            ratio = max(seq_ratio, token_score)
             if ratio > best_score:
                 best_score = ratio
                 best_item = item

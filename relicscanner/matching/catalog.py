@@ -34,7 +34,44 @@ NON_TRADABLE_ITEMS: tuple[CatalogItem, ...] = (
         name_es="Plano de Forma",
         tradable=False,
     ),
+    CatalogItem(
+        url_name="__non_tradable_weapon_exilus_bp__",
+        name_en="Exilus Weapon Adapter Blueprint",
+        name_es="Plano De Adaptador Exilus De Arma",
+        tradable=False,
+    ),
+    CatalogItem(
+        url_name="__non_tradable_riven_sliver__",
+        name_en="Riven Sliver",
+        name_es="Fragmento De Agrietado",
+        tradable=False,
+    ),
 )
+
+REQUIEM_REWARD_SLUGS: frozenset[str] = frozenset(
+    {
+        "fass",
+        "jahu",
+        "khra",
+        "lohk",
+        "netra",
+        "ris",
+        "vome",
+        "xata",
+        "oull",
+        "ayatan_amber_star",
+    }
+)
+
+
+def is_relic_reward_item(item: CatalogItem) -> bool:
+    """Devuelve True solo para recompensas reales de reliquias (partes/planos Prime y drops Réquiem)."""
+    slug = item.url_name.strip().lower()
+    if not item.tradable:
+        return True
+    if "_prime_" in slug and not slug.endswith("_set"):
+        return True
+    return slug in REQUIEM_REWARD_SLUGS
 
 
 def fetch_v2_items(

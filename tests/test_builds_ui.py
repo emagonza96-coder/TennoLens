@@ -169,10 +169,20 @@ def test_hud_slot_geometry_and_clickthrough_overlay() -> None:
             for i in range(9)
         ]
         eq_item = EquipmentItem("/Lotus/B", "Coda Bassocyst", "Bassocyst Coda", "primary")
+        variant_siblings = [
+            eq_item,
+            EquipmentItem("/Lotus/B2", "Bassocyst", "Bassocyst", "primary"),
+            EquipmentItem("/Lotus/B3", "Kuva Bassocyst", "Bassocyst Kuva", "primary"),
+            EquipmentItem("/Lotus/B4", "Tenet Bassocyst", "Bassocyst Tenet", "primary"),
+        ]
+        hud._variants_fn = lambda _item: variant_siblings
         hud.current_match = EquipmentMatch("BASSOCYST", "bassocyst", eq_item, 1.0, "accepted", "es")
         hud.current_builds = many_builds
+        hud.current_variants = variant_siblings
         hud._render_top_list(hud.current_match, many_builds, [], "BASSOCYST")
         assert "(9)" in hud._status_lbl.cget("text")  # type: ignore[union-attr]
+        assert hud._search_entry is not None
+        assert hud._search_entry.get() == "Bassocyst Coda"
 
         hud.show_build_detail(detail)
         assert events == [True]

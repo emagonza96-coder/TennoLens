@@ -68,13 +68,16 @@ class WindowsOcrEngine(OcrEngine):
 
     def _get_available_tags(self) -> list[str]:
         if self._available_tags is None:
-            def _fetch(_loop: asyncio.AbstractEventLoop) -> list[str]:
+            def _fetch(_loop: asyncio.AbstractEventLoop | None = None) -> list[str]:
                 from winrt.windows.media.ocr import OcrEngine as WinOcr
 
                 langs = WinOcr.available_recognizer_languages
                 return [lang.language_tag for lang in langs]
 
-            self._available_tags = _run_in_winrt_thread(_fetch)
+            if threading.current_thread().name == "winocr-worker":
+                self._available_tags = _fetch()
+            else:
+                self._available_tags = _run_in_winrt_thread(_fetch)
         return self._available_tags
 
     def _pick_tag(self, language: str) -> str | None:

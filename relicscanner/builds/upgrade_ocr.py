@@ -10,7 +10,7 @@ from PIL import Image
 from relicscanner.builds.catalog import BuildsCatalog, EquipmentMatch
 from relicscanner.builds.polarity import detect_slot_polarities
 from relicscanner.ocr.base import OcrEngine
-from relicscanner.ocr.preprocess import preprocess_slot, resolve_theme_rgb
+from relicscanner.ocr.preprocess import estimate_text_color, preprocess_slot, resolve_theme_rgb
 
 _HEADER_PREFIX_RE = re.compile(
     r"(?:MEJORAS|MEJOR[AFI]?S|UPGRADES?)\s*[/\\|:]\s*(.+)",
@@ -18,7 +18,8 @@ _HEADER_PREFIX_RE = re.compile(
 )
 _ANY_SLASH_RE = re.compile(r"^[^/\\|]{1,18}[/\\|]\s*(.+)$")
 _UNRANKED_PREFIX_RE = re.compile(r"^(?:SIN\s+RANGO|UNRANKED)\s+", re.IGNORECASE)
-_TRAILING_RANK_RE = re.compile(r"(?:\[\s*\d+\s*\]|\(\s*\d+\s*\))\s*(?:\d{1,2}|O)?\s*$")
+_TRAILING_RANK_RE = re.compile(r"(?:[\[\(]\s*\d{1,3}[\s\]\)1lI|]*)\s*(?:\d{1,2}|O)?\s*$")
+_ADVERSARY_OWNER_RE = re.compile(r"\b(TENET|KUVA|CODA)\s+DE(?:\s+.*)?$", re.IGNORECASE)
 _TRAILING_LONE_BADGE_RE = re.compile(r"\s+(?:\d{1,2}|O)\s*$")
 _NON_WORD_SYMBOL_RE = re.compile(r"[^\w'&+\-\s]+", re.UNICODE)
 
@@ -53,6 +54,8 @@ def parse_upgrade_header(raw_text: str) -> str:
     body = _NON_WORD_SYMBOL_RE.sub(" ", body)
     body = " ".join(body.split())
     body = _UNRANKED_PREFIX_RE.sub("", body).strip()
+    # Limpia sufijo de adversario en español: '... TENET DE <NOMBRE>', '... KUVA DE ...', '... CODA DE ...'.
+    body = _ADVERSARY_OWNER_RE.sub(r"\1", body).strip()
     # Limpia residuo OCR del badge [30] o rango/Forma suelto al final ('FOLLIE 0' / 'FOLLIE O').
     body = _TRAILING_LONE_BADGE_RE.sub("", body).strip()
     return body
@@ -90,6 +93,7 @@ class UpgradeScreenScanner:
         """Recorta encabezado y panel izquierdo de capacidad sobre la captura del monitor."""
         w, h = full_image.size
         hdr_wide = full_image.crop((int(w * 0.040), int(h * 0.018), int(w * 0.580), int(h * 0.105)))
+        hdr_title = full_image.crop((int(w * 0.095), int(h * 0.024), int(w * 0.560), int(h * 0.084)))
         hdr_primary = full_image.crop((int(w * 0.088), int(h * 0.020), int(w * 0.540), int(h * 0.105)))
         cap_box = full_image.crop((int(w * 0.045), int(h * 0.090), int(w * 0.295), int(h * 0.185)))
 
@@ -99,7 +103,7 @@ class UpgradeScreenScanner:
         else:
             ocr_langs = (self.language,)
 
-        raw_header, best_match = self._read_best_header([hdr_wide, hdr_primary], theme_rgb, ocr_langs)
+        raw_header, best_match = self._read_best_header([hdr_wide, hdr_title, hdr_primary], theme_rgb, ocr_langs)
         parsed_name = parse_upgrade_header(raw_header)
         if best_match.status == "unrecognized" and parsed_name:
             best_match = self.catalog.match_equipment(parsed_name, language=self.language)
@@ -135,36 +139,65 @@ class UpgradeScreenScanner:
     ) -> tuple[str, EquipmentMatch]:
         best_match = EquipmentMatch(raw_text="", normalized_text="", item=None, score=0.0, status="unrecognized")
         best_raw = ""
+        parsed_readings: list[str] = []
 
-        for crop in crops:
-            candidates: list[Image.Image] = [
-                crop,
-                preprocess_slot(crop, scale=1, mode="invert"),
-                preprocess_slot(crop, scale=3, mode="invert"),
-                preprocess_slot(crop, scale=3, mode="upscale"),
-                preprocess_slot(crop, scale=2, mode="invert"),
-                preprocess_slot(crop, scale=3, mode="local"),
-            ]
-            if theme_rgb is not None:
-                candidates.insert(1, preprocess_slot(crop, scale=2, mode="theme", target_rgb=theme_rgb))
+        # Genera candidatos compactos priorizando nitidez local/tema a escala 2x (~100-350ms total).
+        per_crop_candidates: list[Image.Image] = []
+        for idx, crop in enumerate(crops):
+            eff_rgb = theme_rgb if theme_rgb is not None else estimate_text_color(crop)
+            if idx == 0:
+                per_crop_candidates.extend(
+                    [
+                        preprocess_slot(crop, scale=2, mode="local"),
+                        preprocess_slot(crop, scale=2, mode="invert"),
+                        preprocess_slot(crop, scale=2, mode="theme", target_rgb=eff_rgb),
+                    ]
+                )
+            else:
+                per_crop_candidates.extend(
+                    [
+                        preprocess_slot(crop, scale=2, mode="invert"),
+                        preprocess_slot(crop, scale=2, mode="upscale"),
+                    ]
+                )
 
-            for cand in candidates:
-                for ocr_lang in ocr_langs:
-                    res = self.ocr_engine.read(cand, language=ocr_lang)
-                    txt = (res.text or "").strip()
-                    if not txt:
-                        continue
-                    if not best_raw:
-                        best_raw = txt
-                    parsed = parse_upgrade_header(txt)
-                    if not parsed:
-                        continue
-                    m = self.catalog.match_equipment(parsed, language=self.language)
-                    if m.score > best_match.score:
-                        best_match = m
-                        best_raw = txt
-                    if m.status == "accepted":
-                        return best_raw, best_match
+        for ocr_lang in ocr_langs:
+            for cand in per_crop_candidates:
+                res = self.ocr_engine.read(cand, language=ocr_lang)
+                txt = (res.text or "").strip()
+                if not txt:
+                    continue
+                if not best_raw:
+                    best_raw = txt
+                parsed = parse_upgrade_header(txt)
+                if not parsed:
+                    continue
+                parsed_readings.append(parsed)
+                m = self.catalog.match_equipment(parsed, language=self.language)
+                if m.score > best_match.score:
+                    best_match = m
+                    best_raw = txt
+                if m.status == "accepted" and m.score >= 0.90:
+                    return best_raw, best_match
+            if best_match.score >= 0.86:
+                break
+
+        # Si distintas lecturas captaron partes complementarias ('PLRSMOR TENET' + 'ARCA TENET'), combínalas.
+        if len(parsed_readings) > 1 and best_match.score < 0.94:
+            merged_tokens: list[str] = []
+            seen_low: set[str] = set()
+            for r in parsed_readings:
+                for tok in r.split():
+                    low = tok.lower()
+                    if low not in seen_low:
+                        seen_low.add(low)
+                        merged_tokens.append(tok)
+            if merged_tokens:
+                merged_str = " ".join(merged_tokens)
+                m_merged = self.catalog.match_equipment(merged_str, language=self.language)
+                if m_merged.score > best_match.score:
+                    best_match = m_merged
+                    best_raw = merged_str
 
         return best_raw, best_match
 

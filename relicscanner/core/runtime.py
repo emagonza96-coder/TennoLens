@@ -79,12 +79,12 @@ class ScannerSession:
         return monitors[idx]
 
     def suggest(self, query: str) -> list[str]:
-        matcher = self.scan_pipeline._ensure_matcher()
+        matcher = self.scan_pipeline._ensure_search_matcher()
         matches = matcher.suggest(query, language=self.config.language, limit=5)
         return [m.display_name for m in matches]
 
     def lookup_manual(self, query: str) -> tuple[list[SlotScanResult], list[str]]:
-        matcher = self.scan_pipeline._ensure_matcher()
+        matcher = self.scan_pipeline._ensure_search_matcher()
         match = matcher.match(query, language=self.config.language)
         price_res = self.price_service.lookup_match(match) if self.price_service is not None else None
         slot = SlotScanResult(
@@ -113,7 +113,15 @@ class ScannerSession:
         override = detected_players if self.config.players == "auto" else None
         with self._scan_lock:
             try:
+                def _has_relic_hit(candidates: list[SlotScanResult]) -> bool:
+                    return any(
+                        s.match.status in {"accepted", "non_tradable"}
+                        for s in candidates
+                    )
+
                 def preview(_cap: CaptureResult, matched: list[SlotScanResult]) -> None:
+                    if source == "auto" and not _has_relic_hit(matched):
+                        return
                     if on_matched is not None and not self.no_prices:
                         on_matched(matched)
 
@@ -121,7 +129,10 @@ class ScannerSession:
                     save_full=self.save_full,
                     players_override=override,
                     on_matched=preview,
+                    skip_unmatched_prices=(source == "auto"),
                 )
+                if source == "auto" and not _has_relic_hit(slots):
+                    return []
                 label = source if detected_players is None else f"{source} · {len(slots)}p"
                 if on_complete is not None:
                     on_complete(capture, slots, label)
@@ -257,6 +268,10 @@ class ScannerSession:
     def suggest_equipment(self, query: str, limit: int = 8) -> list[EquipmentItem]:
         catalog, _ = self._ensure_builds_backend()
         return catalog.suggest_equipment(query, language=self.config.language, limit=limit)
+
+    def equipment_variants(self, item: EquipmentItem | None) -> list[EquipmentItem]:
+        catalog, _ = self._ensure_builds_backend()
+        return catalog.get_equipment_variants(item)
 
     def lookup_builds(
         self,

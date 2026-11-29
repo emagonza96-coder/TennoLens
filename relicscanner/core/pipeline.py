@@ -16,7 +16,12 @@ from relicscanner.capture.detector import FOOTER_REGION, detect_reward_cards_fro
 from relicscanner.core.config import AppConfig, RegionConfig
 from relicscanner.layout.slots import slice_mission_loot_slots, slice_reward_slots
 from relicscanner.market.prices import PriceLookupService, PriceResult
-from relicscanner.matching.catalog import ItemCatalog
+from relicscanner.matching.catalog import (
+    REQUIEM_REWARD_SLUGS,
+    CatalogItem,
+    ItemCatalog,
+    is_relic_reward_item,
+)
 from relicscanner.matching.matcher import ItemMatcher, MatchResult, normalize_text
 from relicscanner.ocr.base import OcrEngine, OcrResult
 from relicscanner.ocr.preprocess import estimate_text_color, iter_slot_candidates, resolve_theme_rgb
@@ -141,6 +146,7 @@ class ScanPipeline:
         self.catalog = catalog
         self.price_service = price_service
         self._matcher: ItemMatcher | None = None
+        self._search_matcher: ItemMatcher | None = None
         self._matcher_lock = threading.Lock()
         self._preferred_lang: str | None = None
         self._learned_rgb: tuple[float, float, float] | None = None
@@ -151,13 +157,32 @@ class ScanPipeline:
         self._preferred_lang = None
         self._learned_rgb = None
 
+    @staticmethod
+    def _filter_relic_rewards(items: list[CatalogItem]) -> list[CatalogItem]:
+        has_real_relic_pool = any(
+            "_prime_" in item.url_name.strip().lower()
+            or item.url_name.strip().lower() in REQUIEM_REWARD_SLUGS
+            for item in items
+        )
+        if not has_real_relic_pool:
+            return items
+        filtered = [item for item in items if is_relic_reward_item(item)]
+        return filtered or items
+
     def _ensure_matcher(self, force_refresh: bool = False) -> ItemMatcher:
         with self._matcher_lock:
             if self._matcher is None or force_refresh:
                 items = self.catalog.load(force_refresh=force_refresh)
                 self.last_catalog_count = len(items)
-                self._matcher = ItemMatcher(items, thresholds=self.config.thresholds)
+                relic_items = self._filter_relic_rewards(items)
+                self._matcher = ItemMatcher(relic_items, thresholds=self.config.thresholds)
+                self._search_matcher = ItemMatcher(items, thresholds=self.config.thresholds)
             return self._matcher
+
+    def _ensure_search_matcher(self, force_refresh: bool = False) -> ItemMatcher:
+        self._ensure_matcher(force_refresh=force_refresh)
+        assert self._search_matcher is not None
+        return self._search_matcher
 
     def _read_candidate(
         self, prepared: Image.Image, matcher: ItemMatcher
@@ -334,6 +359,7 @@ class ScanPipeline:
         save_full: bool = False,
         players_override: int | None = None,
         on_matched: Callable[[CaptureResult, list[SlotScanResult]], None] | None = None,
+        skip_unmatched_prices: bool = False,
     ) -> tuple[CaptureResult, list[SlotScanResult]]:
         t0 = time.perf_counter()
         slot_count = players_override if players_override is not None else self._detect_live_players()
@@ -362,6 +388,12 @@ class ScanPipeline:
             if loot_slots:
                 self.last_scan_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                 return solo_cap, loot_slots
+
+        if skip_unmatched_prices and not any(
+            r.match.status in {"accepted", "non_tradable"} for r in slots
+        ):
+            self.last_scan_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            return capture, slots
 
         if on_matched is not None:
             on_matched(capture, slots)

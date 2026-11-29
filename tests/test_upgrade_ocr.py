@@ -38,6 +38,9 @@ def test_parse_header_and_capacity_helpers() -> None:
     assert parse_upgrade_header("MEJORAS/SIN RANGO MESA PRIME") == "MESA PRIME"
     assert parse_upgrade_header("UPGRADE / UNRANKED VOLT PRIME") == "VOLT PRIME"
     assert parse_upgrade_header("UPGRADE / MESA PRIME [30]") == "MESA PRIME"
+    assert parse_upgrade_header("LLMEJORfiS/CEDO PRIME [301 0") == "CEDO PRIME"
+    assert parse_upgrade_header("MEJORAS/PLASMOR ARCA TENET DE HO... [38]") == "PLASMOR ARCA TENET"
+    assert parse_upgrade_header("LLMEJORAS/PLRSMOR TENET DE HO. [381") == "PLRSMOR TENET"
 
     assert parse_capacity_text("CAPACIDAD Salud 60/60") == (60, 60)
     assert parse_capacity_text("CAPACIDAD BONUS DE VALENCIA 80/80 31.3%") == (80, 80)
