@@ -2,7 +2,7 @@
 [Setup]
 AppId={{9F3B2E1A-4C7D-4A8E-B512-3D6E8F9A1C2B}
 AppName=RelicScanner (Beta)
-AppVersion=0.2.0-beta
+AppVersion=0.3.0-beta
 AppPublisher=RelicScanner
 DefaultDirName={autopf}\RelicScanner
 DefaultGroupName=RelicScanner

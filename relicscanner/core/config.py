@@ -116,6 +116,7 @@ class AppConfig:
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
     auto_detect: AutoDetectConfig = field(default_factory=AutoDetectConfig)
     builds_cache_ttl_s: int = 1800
+    auto_check_updates: bool = True
     captures_dir: Path = Path("captures")
     cache_dir: Path = Path("cache")
     max_captures: int = 20
@@ -236,6 +237,7 @@ def config_to_dict(cfg: AppConfig, base_dir: Path | None = None) -> dict[str, An
         "language": cfg.language,
         "builds_language": cfg.builds_language,
         "builds_cache_ttl_s": cfg.builds_cache_ttl_s,
+        "auto_check_updates": cfg.auto_check_updates,
         "ui_theme": cfg.ui_theme,
         "max_captures": cfg.max_captures,
         "region": {
@@ -348,6 +350,7 @@ def load_config(path: str | Path = "config.json") -> AppConfig:
         language=str(data.get("language", AppConfig.language)),
         builds_language=str(data.get("builds_language", AppConfig.builds_language)).strip().lower(),
         builds_cache_ttl_s=int(data.get("builds_cache_ttl_s", AppConfig.builds_cache_ttl_s)),
+        auto_check_updates=bool(data.get("auto_check_updates", AppConfig.auto_check_updates)),
         ui_theme=str(data.get("ui_theme", AppConfig.ui_theme)).strip().lower(),
         region=_build_section(RegionConfig, data.get("region")),
         solo_region=(

@@ -7,6 +7,7 @@ import queue
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -15,9 +16,16 @@ from typing import Any
 
 from PIL import Image
 
+from relicscanner import __version__
 from relicscanner.capture.screen import enable_dpi_awareness
 from relicscanner.core.config import AppConfig, RegionConfig
 from relicscanner.core.pipeline import SlotScanResult
+from relicscanner.core.updater import (
+    ReleaseInfo,
+    check_for_updates,
+    download_installer,
+    launch_installer,
+)
 from relicscanner.ocr.preprocess import WARFRAME_UI_THEMES
 from relicscanner.ui import theme
 from relicscanner.ui.builds_hud import BuildsHudOverlay
@@ -83,6 +91,8 @@ class RelicScannerApp:
         self._notified_tray = False
         self._ui_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._poll_id: str | None = None
+        self._available_release: ReleaseInfo | None = None
+        self._update_busy = False
         self._search_suggestions: list[str] = []
         self._last_slots: list[SlotScanResult] = []
         self._placeholder_active = True
@@ -138,7 +148,7 @@ class RelicScannerApp:
         ).pack(side="left")
         tk.Label(
             title_row,
-            text="BETA · Pasivo",
+            text=f"v{__version__} · Pasivo",
             bg=theme.SURFACE_ALT,
             fg=theme.MUTED,
             font=("Segoe UI", 8, "bold"),
@@ -197,6 +207,56 @@ class RelicScannerApp:
 
         tk.Frame(self.root, bg=theme.BORDER, height=1).pack(fill="x")
 
+        # Banner discreto de actualización disponible (oculto hasta detectar nueva versión)
+        self._update_bar = tk.Frame(self.root, bg=theme.SURFACE_ALT, padx=16, pady=6)
+        self._update_lbl = tk.Label(
+            self._update_bar,
+            text="",
+            bg=theme.SURFACE_ALT,
+            fg=theme.GOLD,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        )
+        self._update_lbl.pack(side="left", fill="x", expand=True)
+        self._update_notes_btn = tk.Button(
+            self._update_bar,
+            text="Notas",
+            command=self._show_release_notes,
+            bg=theme.SURFACE,
+            fg=theme.TEXT,
+            relief="flat",
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self._update_notes_btn.pack(side="left", padx=(0, 6))
+        self._update_action_btn = tk.Button(
+            self._update_bar,
+            text="Actualizar",
+            command=self._apply_update_clicked,
+            bg=theme.GOLD,
+            fg="#111827",
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=10,
+            pady=2,
+            cursor="hand2",
+        )
+        self._update_action_btn.pack(side="left", padx=(0, 4))
+        tk.Button(
+            self._update_bar,
+            text="×",
+            command=self._update_bar.pack_forget,
+            bg=theme.SURFACE_ALT,
+            fg=theme.MUTED,
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+            padx=4,
+            pady=0,
+            cursor="hand2",
+        ).pack(side="left")
+
         # Contenedor de pestañas
         self._pages_wrap = tk.Frame(self.root, bg=theme.BG)
         self._pages_wrap.pack(fill="both", expand=True)
@@ -238,6 +298,19 @@ class RelicScannerApp:
         )
         self._foot_lbl.pack(side="left", fill="x", expand=True)
 
+        self._check_upd_btn = tk.Button(
+            footer,
+            text="Buscar actualización",
+            command=lambda: self._check_updates_async(manual=True),
+            bg=theme.SURFACE_ALT,
+            fg=theme.GOLD,
+            relief="flat",
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=4,
+            cursor="hand2",
+        )
+        self._check_upd_btn.pack(side="right", padx=(6, 0))
         tk.Button(
             footer,
             text="Ocultar en bandeja",
@@ -768,7 +841,127 @@ class RelicScannerApp:
     def open_settings_dialog(self) -> None:
         self._switch_tab("settings")
 
+    def _check_updates_async(self, manual: bool = False) -> None:
+        if self._update_busy:
+            return
+        if manual:
+            self._foot_lbl.configure(text=f"Buscando actualizaciones (actual: v{__version__})...")
+
+        def worker() -> None:
+            try:
+                rel = check_for_updates()
+                if rel is not None:
+                    self._ui_queue.put(("update_found", rel))
+                elif manual:
+                    self._ui_queue.put(("status", f"Estás al día (v{__version__})."))
+            except Exception as exc:
+                if manual:
+                    self._ui_queue.put(("status", f"No se pudo comprobar actualizaciones: {exc}"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_update_banner(self, release: ReleaseInfo) -> None:
+        self._available_release = release
+        can_self_install = bool(getattr(sys, "frozen", False) and release.asset_url)
+        btn_txt = "Descargar e instalar" if can_self_install else "Abrir descarga ↗"
+        self._update_lbl.configure(text=f"Nueva versión disponible: v{release.version}")
+        self._update_action_btn.configure(text=btn_txt, state="normal")
+        if not self._update_bar.winfo_manager():
+            self._update_bar.pack(fill="x", before=self._pages_wrap)
+        self._foot_lbl.configure(text=f"Actualización v{release.version} disponible en GitHub Releases.")
+
+    def _show_release_notes(self) -> None:
+        rel = self._available_release
+        if rel is None:
+            return
+        win = tk.Toplevel(self.root)
+        win.title(f"Novedades · {rel.title}")
+        win.geometry("500x360")
+        win.configure(bg=theme.BG)
+        theme.apply_window_icon(win, self._icon_path)
+
+        tk.Label(
+            win,
+            text=f"{rel.title} ({rel.tag_name})",
+            bg=theme.BG,
+            fg=theme.GOLD,
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+            padx=14,
+            pady=10,
+        ).pack(fill="x")
+
+        txt = tk.Text(
+            win,
+            bg=theme.SURFACE,
+            fg=theme.TEXT,
+            relief="flat",
+            wrap="word",
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=8,
+        )
+        txt.pack(fill="both", expand=True, padx=14, pady=(0, 10))
+        txt.insert("1.0", rel.body or "Sin notas adicionales.")
+        txt.configure(state="disabled")
+
+        row = tk.Frame(win, bg=theme.BG, padx=14, pady=8)
+        row.pack(fill="x")
+        tk.Button(
+            row,
+            text="Abrir en GitHub ↗",
+            command=lambda url=rel.html_url: webbrowser.open(url),
+            bg=theme.SURFACE_ALT,
+            fg=theme.GOLD,
+            relief="flat",
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        ).pack(side="left")
+        tk.Button(
+            row,
+            text="Cerrar",
+            command=win.destroy,
+            bg=theme.SURFACE_ALT,
+            fg=theme.TEXT,
+            relief="flat",
+            font=("Segoe UI", 9),
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        ).pack(side="right")
+
+    def _apply_update_clicked(self) -> None:
+        rel = self._available_release
+        if rel is None or self._update_busy:
+            return
+        if not (getattr(sys, "frozen", False) and rel.asset_url):
+            webbrowser.open(rel.html_url)
+            return
+
+        self._update_busy = True
+        self._update_action_btn.configure(state="disabled", text="Descargando...")
+
+        def on_prog(done: int, total: int) -> None:
+            pct = f" {int(done * 100 / total)}%" if total > 0 else f" {done // 1024} KB"
+            self._ui_queue.put(("update_progress", f"Descargando v{rel.version}...{pct}"))
+
+        def worker() -> None:
+            try:
+                installer = download_installer(rel, on_progress=on_prog)
+                self._ui_queue.put(("update_progress", "Iniciando instalador..."))
+                launch_installer(installer)
+                self.request_quit()
+            except Exception as exc:
+                self._ui_queue.put(("update_error", str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     # --- Thread-safe API ---
+
+    def post_update_available(self, release: ReleaseInfo) -> None:
+        self._ui_queue.put(("update_found", release))
 
     def post_results(
         self,
@@ -832,6 +1025,16 @@ class RelicScannerApp:
                     self._append_results_to_log(src, slots, suggestions=suggestions, duration_ms=dur_ms)
                 elif kind == "status":
                     self._foot_lbl.configure(text=str(payload))
+                elif kind == "update_found":
+                    self._show_update_banner(payload)
+                elif kind == "update_progress":
+                    msg = str(payload)
+                    self._update_lbl.configure(text=msg)
+                    self._foot_lbl.configure(text=msg)
+                elif kind == "update_error":
+                    self._update_busy = False
+                    self._update_action_btn.configure(state="normal", text="Reintentar")
+                    self._foot_lbl.configure(text=f"Error al actualizar: {payload}")
         except queue.Empty:
             pass
         self._poll_id = self.root.after(60, self._poll_ui_queue)

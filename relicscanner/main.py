@@ -364,6 +364,15 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
             app_box[0].post_status(
                 f"Listo · {cat_txt}{session.config.hotkey} escanear / {search_hint} buscar{builds_hint}."
             )
+        if session.config.auto_check_updates and app_box[0] is not None:
+            try:
+                from relicscanner.core.updater import check_for_updates
+
+                rel = check_for_updates()
+                if rel is not None:
+                    app_box[0].post_update_available(rel)
+            except Exception:
+                pass
 
     threading.Thread(target=warmup_worker, daemon=True).start()
     try:
