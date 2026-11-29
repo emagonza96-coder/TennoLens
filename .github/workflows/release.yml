@@ -40,6 +40,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: RelicScanner Beta ${{ github.ref_name }}
+          body_path: packaging/RELEASE_NOTES.md
           prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') }}
-          generate_release_notes: true
           files: dist\RelicScanner-Setup-Beta.exe
