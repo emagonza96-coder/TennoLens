@@ -564,8 +564,9 @@ class PriceOverlay:
             ).pack(side="right", padx=(0, 8))
 
         bar = tk.Frame(shell, bg="#0F141E")
-        bar.pack(fill="x")
+        bar.pack(fill="both", expand=True)
 
+        outers: list[tk.Frame] = []
         for idx, row in enumerate(rows):
             fg_name, fg_price, border_col = self._row_colors(row)
             card_bg = self._CARD_BG
@@ -599,12 +600,11 @@ class PriceOverlay:
             outer = tk.Frame(
                 bar,
                 bg=border_col,
-                width=card_w,
                 padx=pad_b,
                 pady=pad_b,
             )
             outer.pack(side="left", fill="y", padx=(0, gap if idx < len(rows) - 1 else 0))
-            outer.pack_propagate(False)
+            outers.append(outer)
 
             card = tk.Frame(outer, bg=card_bg, padx=7, pady=5)
             card.pack(fill="both", expand=True)
@@ -678,7 +678,13 @@ class PriceOverlay:
         fill_id = prog.create_rectangle(0, 0, total_w, 3, fill=self._BEST, outline="")
 
         self._root.update_idletasks()
-        req_h = max(92, self._root.winfo_reqheight())
+        card_h = max(84, max((o.winfo_reqheight() for o in outers), default=84))
+        for outer in outers:
+            outer.configure(width=card_w, height=card_h)
+            outer.pack_propagate(False)
+
+        self._root.update_idletasks()
+        req_h = max(card_h + 32, self._root.winfo_reqheight())
         self._root.geometry(f"{total_w}x{req_h}+{x}+{y}")
         self._start_progress_timer(prog, fill_id, total_w)
 

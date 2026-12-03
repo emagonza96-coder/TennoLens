@@ -1,8 +1,11 @@
-## TennoLens Beta v0.4.0
+## TennoLens Beta v0.4.1
 
 Herramienta **100 % externa y pasiva** para Warframe en PC (sin leer memoria, `EE.log` ni simular clics o teclas).
 
-### Novedades
+### Corrección crítica (Hotfix)
+- **Overlay de reliquias (`F10` / detección automática 2–4 recompensas)**: corregido el fallo de maquetación en Tkinter por el cual el contenedor de tarjetas quedaba colapsado a 1 px de altura y solo se veía la cabecera y la barra de tiempo; ahora todas las tarjetas muestran su altura completa con badges, nombre, precio en platino, ducados y resumen `V:` / `C:`.
+
+### Novedades de la serie v0.4.x
 - **Rediseño visual completo (`F10` / Automático, `F9`, `F7`, `Panel`, `Builds` y `Configuración`)**:
   - **Overlay de reliquias (`F10` / modo automático 2–4 jugadores)**: nueva cabecera compacta con el mejor ítem en platino y contador regresivo, badges de decisión rápida (`★ MEJOR` platino, `◆ DUC` cuando otra pieza rinde más ducados, `~ DUDOSO`, `NO COMERC.`), mini resumen `V:` / `C:` de vendedores y compradores activos sin peticiones extra, y barra dorada de auto-ocultado.
   - **Libro de órdenes en `F9`, `Panel` y terminal `--cli`**: muestra el precio realista + ducados arriba y debajo dos filas con las ofertas ingame más recientes de **Vendedores** (`sell`) y **Compradores** (`buy`).

@@ -110,6 +110,7 @@ def test_price_overlay_applies_noactivate_styles_and_autohides() -> None:
     )
     observed_styles: list[int] = []
     observed_geom: list[tuple[int, int, int, int]] = []
+    observed_card_boxes: list[tuple[int, int]] = []
     search_opened: list[bool] = []
 
     hydroid = CatalogItem("hydroid_prime_blueprint", "Hydroid Prime Blueprint", "Plano de Hydroid Prime")
@@ -163,6 +164,12 @@ def test_price_overlay_applies_noactivate_styles_and_autohides() -> None:
             if len(observed_styles) == 1:
                 overlay._root.after(40, overlay.open_search)
                 overlay._root.after(180, lambda: overlay.post_results(make_slots(4)))
+            elif len(observed_styles) == 2 and overlay._container is not None:
+                overlay._root.update()
+                shell = overlay._container.winfo_children()[0]
+                bar = shell.winfo_children()[1]
+                for card_outer in bar.winfo_children():
+                    observed_card_boxes.append((card_outer.winfo_width(), card_outer.winfo_height()))
 
     overlay._render_rows = inspect_after_render  # type: ignore[method-assign]
     overlay._toggle_search_window = inspect_toggle_search  # type: ignore[method-assign]
@@ -174,6 +181,8 @@ def test_price_overlay_applies_noactivate_styles_and_autohides() -> None:
     assert all((s & required) == required for s in observed_styles)
     assert observed_geom[0][0] > 1400 and observed_geom[0][1] == 24
     assert observed_geom[1][0] == 478 and observed_geom[1][1] == 567 and observed_geom[1][2] == 964
+    assert len(observed_card_boxes) == 4
+    assert all(w == 238 and h >= 80 for w, h in observed_card_boxes)
     assert search_opened == [True]
     for _ in range(20):
         if submitted_queries:
