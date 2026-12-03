@@ -368,7 +368,7 @@ class PriceOverlay:
 
         tk.Label(
             inner,
-            text="RelicScanner",
+            text="TennoLens",
             bg=self._BG,
             fg=self._BEST,
             font=("Segoe UI", 9, "bold"),

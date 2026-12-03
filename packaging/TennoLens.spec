@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Especificación PyInstaller (--onedir, ventana GUI sin consola) para RelicScanner.exe."""
+"""Especificación PyInstaller (--onedir, ventana GUI sin consola) para TennoLens.exe."""
 
 from pathlib import Path
 
@@ -38,7 +38,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="RelicScanner",
+    name="TennoLens",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -53,5 +53,5 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="RelicScanner",
+    name="TennoLens",
 )

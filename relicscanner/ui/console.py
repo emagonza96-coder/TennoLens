@@ -249,7 +249,7 @@ class ConsoleUI:
             if feat is not None:
                 print(f"  {feat.name:<8s} {feat.description}", file=out)
         print("  help     Muestra esta ayuda", file=out)
-        print("  quit     Sale de RelicScanner", file=out)
+        print("  quit     Sale de TennoLens", file=out)
         if self._completer is not None:
             print("  (Usa Tab tras 'price ' para autocompletar nombres)", file=out)
 

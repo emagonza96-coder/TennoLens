@@ -31,8 +31,8 @@ from relicscanner.ui.win_tray import WinTrayIcon
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="relicscanner",
-        description="RelicScanner: app de escritorio y CLI pasiva para Warframe.",
+        prog="tennolens",
+        description="TennoLens: app de escritorio y CLI pasiva para Warframe.",
     )
     parser.add_argument("--config", default="config.json", help="Ruta al config.json")
     parser.add_argument("--full", action="store_true", help="Guarda la pantalla completa del monitor.")
@@ -261,7 +261,7 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
             search_txt = f" · {cur.search_hotkey} buscar" if cur.search_hotkey else ""
             builds_txt = f" · {cur.builds_hotkey} builds" if cur.builds_hotkey else ""
             tray_box[0].notify(
-                "RelicScanner sigue activo",
+                "TennoLens sigue activo",
                 f"{cur.hotkey} escanear{search_txt}{builds_txt}. Clic derecho aquí para abrir o salir.",
             )
 

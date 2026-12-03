@@ -100,7 +100,7 @@ class RelicScannerApp:
 
         enable_dpi_awareness()
         self.root = tk.Tk()
-        self.root.title("RelicScanner (Beta)")
+        self.root.title("TennoLens (Beta)")
         self.root.geometry("760x660")
         self.root.minsize(680, 580)
         self.root.configure(bg=theme.BG)
@@ -144,7 +144,7 @@ class RelicScannerApp:
         title_row = tk.Frame(top, bg=theme.SURFACE)
         title_row.pack(fill="x")
         tk.Label(
-            title_row, text="RelicScanner", bg=theme.SURFACE, fg=theme.GOLD, font=("Segoe UI", 16, "bold")
+            title_row, text="TennoLens", bg=theme.SURFACE, fg=theme.GOLD, font=("Segoe UI", 16, "bold")
         ).pack(side="left")
         tk.Label(
             title_row,

@@ -132,7 +132,7 @@ class WinTrayIcon:
     def _tooltip_text(self) -> str:
         state = "Auto ON" if self._is_auto_enabled() else "Auto PAUSA"
         search = self.search_label or "—"
-        return f"RelicScanner ({state}) | {self.scan_label} / {search}"[:127]
+        return f"TennoLens ({state}) | {self.scan_label} / {search}"[:127]
 
     def start(self) -> bool:
         """Crea la ventana oculta y añade el icono a la bandeja en un hilo dedicado."""
@@ -217,7 +217,7 @@ class WinTrayIcon:
         try:
             auto_flags = MF_STRING | (MF_CHECKED if self._is_auto_enabled() else 0)
             search_lbl = self.search_label or "—"
-            user32.AppendMenuW(hmenu, MF_STRING, _CMD_OPEN, "Abrir RelicScanner")
+            user32.AppendMenuW(hmenu, MF_STRING, _CMD_OPEN, "Abrir TennoLens")
             user32.AppendMenuW(hmenu, MF_STRING, _CMD_SCAN, f"Escanear ahora ({self.scan_label})")
             user32.AppendMenuW(hmenu, MF_STRING, _CMD_SEARCH, f"Buscar ítem ({search_lbl})")
             if self._on_builds is not None:

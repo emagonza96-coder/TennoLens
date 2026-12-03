@@ -1,4 +1,4 @@
-# RelicScanner (Beta)
+# TennoLens (Beta)
 
 > **Estado: Beta.** El proyecto es funcional de extremo a extremo, aunque sigue en calibración continua (probado principalmente en Windows 11 a 1080p). Puedes ajustar idioma, monitor, tema visual y encuadre desde la pestaña **Configuración** o editando `config.json`.
 
@@ -26,17 +26,17 @@ Herramienta **100 % externa y pasiva** para Warframe en PC que ofrece tres ayuda
 
 1. **Sistema operativo**: Windows 10 o Windows 11.
 2. **Modo de pantalla en Warframe**: ve a **Opciones → Pantalla / Video** y selecciona **Ventana sin bordes** (*Borderless Fullscreen*). En *Pantalla completa* exclusiva Windows no permite mostrar overlays encima del juego.
-3. **Idioma de OCR (recomendado)**: si juegas en Español, asegúrate de tener instalado el paquete de idioma **Español** (y/o **Inglés**) en *Configuración de Windows → Hora e idioma → Idioma y región* para aprovechar `winocr` nativo. *(Si falta, RelicScanner incluye respaldo offline con `rapidocr`.)*
+3. **Idioma de OCR (recomendado)**: si juegas en Español, asegúrate de tener instalado el paquete de idioma **Español** (y/o **Inglés**) en *Configuración de Windows → Hora e idioma → Idioma y región* para aprovechar `winocr` nativo. *(Si falta, TennoLens incluye respaldo offline con `rapidocr`.)*
 
 ---
 
-### Opción 1: Instalador de Windows (`RelicScanner-Setup-Beta.exe`)
+### Opción 1: Instalador de Windows (`TennoLens-Setup-Beta.exe`)
 
 Si descargas el instalador desde **Releases**:
 
-1. Ejecuta `RelicScanner-Setup-Beta.exe`.
+1. Ejecuta `TennoLens-Setup-Beta.exe`.
 2. Sigue el asistente (**Siguiente → Instalar**).
-3. Abre **RelicScanner** desde el Menú Inicio o el Escritorio.
+3. Abre **TennoLens** desde el Menú Inicio o el Escritorio.
 
 En el primer arranque se crea `config.json` automáticamente y se abre la aplicación sin consola negra.
 
@@ -55,14 +55,14 @@ Ideal si quieres la versión más reciente del repositorio o ejecutarlo directo 
 
 - **Con Git**:
   ```powershell
-  git clone https://github.com/emagonza96-coder/RelicScanner.git
-  cd RelicScanner
+  git clone https://github.com/emagonza96-coder/TennoLens.git
+  cd TennoLens
   ```
-- **Sin Git**: en GitHub pulsa **Code → Download ZIP**, descomprime la carpeta donde prefieras (por ejemplo `Documents\RelicScanner`), ábrela, haz clic derecho en un espacio vacío y elige **Abrir en Terminal** (PowerShell).
+- **Sin Git**: en GitHub pulsa **Code → Download ZIP**, descomprime la carpeta donde prefieras (por ejemplo `Documents\TennoLens`), ábrela, haz clic derecho en un espacio vacío y elige **Abrir en Terminal** (PowerShell).
 
 #### 3. Crea el entorno e instala dependencias (solo la primera vez)
 
-Copia y pega estas tres líneas en PowerShell dentro de la carpeta `RelicScanner`:
+Copia y pega estas tres líneas en PowerShell dentro de la carpeta `TennoLens`:
 
 ```powershell
 python -m venv .venv
@@ -70,19 +70,19 @@ python -m venv .venv
 .\.venv\Scripts\pip install -e .
 ```
 
-#### 4. Abre RelicScanner cada vez que vayas a jugar
+#### 4. Abre TennoLens cada vez que vayas a jugar
 
 ```powershell
 # Ventana gráfica sin consola negra (recomendado):
-.\.venv\Scripts\relicscanner-gui.exe
+.\.venv\Scripts\tennolens-gui.exe
 ```
 
-> **Consejo:** puedes crear un acceso directo en el Escritorio apuntando a `.\.venv\Scripts\relicscanner-gui.exe` dentro de tu carpeta `RelicScanner` para abrirlo con doble clic sin usar la terminal.
+> **Consejo:** puedes crear un acceso directo en el Escritorio apuntando a `.\.venv\Scripts\tennolens-gui.exe` dentro de tu carpeta `TennoLens` para abrirlo con doble clic sin usar la terminal.
 
 Si prefieres ejecutarlo desde consola (para ver logs o usar banderas CLI):
 
 ```powershell
-.\.venv\Scripts\relicscanner.exe
+.\.venv\Scripts\tennolens.exe
 ```
 
 ---
@@ -102,7 +102,7 @@ Si prefieres ejecutarlo desde consola (para ver logs o usar banderas CLI):
 ### Qué hace el Overlay de Builds (`F7`)
 
 1. Abre la pantalla **Mejoras** de tu Warframe o arma en Warframe y pulsa **`F7`** (o **`Esc`** para cerrar/abrir según estado).
-2. RelicScanner lee el título del ítem y su capacidad (`X/Y`), consulta builds en `api.arsenyx.com/builds` (mostrando el autor `por <autor>`) y abre un HUD compacto a la izquierda:
+2. TennoLens lee el título del ítem y su capacidad (`X/Y`), consulta builds en `api.arsenyx.com/builds` (mostrando el autor `por <autor>`) y abre un HUD compacto a la izquierda:
    - Incluye una **barra de búsqueda editable** con autocompletado dentro del mismo overlay (`Tab` / `Enter`) por si quieres corregir el nombre o buscar otro equipo al instante.
    - Si el equipo tiene **variantes similares** (ej. `Cedo` / `Cedo Prime`, `Plasmor Arca` / `Plasmor Arca Tenet`), muestra un mini scroll horizontal para cambiar entre ellas conservando tus polaridades.
    - Navega hasta **24 builds** con las teclas **`1`–`5`**, la rueda del ratón o la barra de desplazamiento.
@@ -141,7 +141,7 @@ Si prefieres ejecutarlo desde consola (para ver logs o usar banderas CLI):
 Consulta puntual por consola sin abrir la interfaz gráfica:
 
 ```powershell
-.\.venv\Scripts\relicscanner.exe --price "chasis lavos prime"
+.\.venv\Scripts\tennolens.exe --price "chasis lavos prime"
 ```
 
 Opciones disponibles:
@@ -192,8 +192,8 @@ Si deseas generar tu propio ejecutable portátil o instalador (requiere Inno Set
 
 ```powershell
 .\.venv\Scripts\pip install -e .[build]
-.\.venv\Scripts\pyinstaller.exe --noconfirm --clean packaging\RelicScanner.spec
-iscc packaging\RelicScanner.iss
+.\.venv\Scripts\pyinstaller.exe --noconfirm --clean packaging\TennoLens.spec
+iscc packaging\TennoLens.iss
 ```
 
 ---
@@ -208,7 +208,7 @@ iscc packaging\RelicScanner.iss
 - `relicscanner/matching/`: catálogo bilingüe, normalización y sugerencias difusas/por prefijo.
 - `relicscanner/market/`: cliente HTTP con rate limit, estadísticas 48h/7d, precios en vivo y ducados.
 - `relicscanner/ui/`: ventana principal (`Panel`, `Builds`, `Configuración`), HUD y overlay de builds, overlay de reliquias, buscador flotante, bandeja del sistema (`win_tray.py`) y consola.
-- `packaging/`: configuración de empaquetado (`RelicScanner.spec` y `RelicScanner.iss`).
+- `packaging/`: configuración de empaquetado (`TennoLens.spec` y `TennoLens.iss`).
 - `assets/`: icono de la aplicación (`relicscanner.ico`).
 - `tests/`: suite de pruebas unitarias e integración.
 

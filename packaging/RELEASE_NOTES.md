@@ -1,4 +1,4 @@
-## RelicScanner Beta v0.3.0
+## TennoLens Beta v0.3.0
 
 Herramienta **100 % externa y pasiva** para Warframe en PC (sin leer memoria, `EE.log` ni simular clics o teclas).
 
@@ -19,5 +19,5 @@ Herramienta **100 % externa y pasiva** para Warframe en PC (sin leer memoria, `E
   - Evita falsas activaciones y popups de precios sobre mods (`Flujo Prime`, `Destrozar Prime`, etc.) en la pantalla de mods/Mejoras, manteniendo el catálogo completo disponible en el buscador rápido (`F9`).
 
 ### Instalación / Actualización
-1. Descarga **`RelicScanner-Setup-Beta.exe`** adjunto abajo (o pulsa **Actualizar** dentro de la app si ya tienes `v0.2.0-beta` o superior).
+1. Descarga **`TennoLens-Setup-Beta.exe`** adjunto abajo (o pulsa **Actualizar** dentro de la app si ya tienes una versión previa instalada).
 2. Ejecútalo y sigue el asistente (*Siguiente → Instalar*).

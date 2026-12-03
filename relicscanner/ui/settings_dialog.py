@@ -210,7 +210,7 @@ class SettingsForm(tk.Frame):
 
         preview_lbl = tk.Label(
             reg_frame,
-            text="Pulsa 'Probar encuadre' para ver lo que recorta RelicScanner en el monitor elegido.",
+            text="Pulsa 'Probar encuadre' para ver lo que recorta TennoLens en el monitor elegido.",
             bg=theme.CARD_BG,
             fg=theme.MUTED,
             font=("Segoe UI", 8),
@@ -370,7 +370,7 @@ def open_settings_dialog(
         return existing_win
 
     win = tk.Toplevel(parent)
-    win.title("Configuración — RelicScanner")
+    win.title("Configuración — TennoLens")
     win.geometry("620x520")
     win.configure(bg=theme.BG)
     win.transient(parent)

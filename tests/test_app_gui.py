@@ -61,6 +61,6 @@ def test_format_tk_keysym_to_hotkey() -> None:
 def test_cli_flag_and_packaging_files_present() -> None:
     args = build_parser().parse_args(["--cli"])
     assert args.cli is True
-    assert Path("packaging/RelicScanner.iss").is_file()
-    assert Path("packaging/RelicScanner.spec").is_file()
+    assert Path("packaging/TennoLens.iss").is_file()
+    assert Path("packaging/TennoLens.spec").is_file()
     assert Path("pyproject.toml").is_file()

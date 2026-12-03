@@ -183,7 +183,7 @@ def get_runtime_base_dir() -> Path:
         return exe_dir
     local_app = os.environ.get("LOCALAPPDATA")
     base = Path(local_app) if local_app else Path.home() / "AppData" / "Local"
-    app_dir = base / "RelicScanner"
+    app_dir = base / "TennoLens"
     app_dir.mkdir(parents=True, exist_ok=True)
     return app_dir
 

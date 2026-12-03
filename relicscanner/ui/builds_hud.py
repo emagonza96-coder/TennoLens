@@ -293,7 +293,7 @@ class BuildsHudOverlay:
         hdr.pack(fill="x", pady=(0, 5))
         self._status_lbl = tk.Label(
             hdr,
-            text="RelicScanner · Builds",
+            text="TennoLens · Builds",
             bg=theme.BG,
             fg=theme.GOLD,
             font=("Segoe UI", 10, "bold"),

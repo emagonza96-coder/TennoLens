@@ -16,10 +16,10 @@ import requests
 
 from relicscanner import __version__
 
-GITHUB_REPO = "emagonza96-coder/RelicScanner"
+GITHUB_REPO = "emagonza96-coder/TennoLens"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10"
 RELEASES_WEB_URL = f"https://github.com/{GITHUB_REPO}/releases"
-USER_AGENT = f"RelicScanner/{__version__}"
+USER_AGENT = f"TennoLens/{__version__}"
 
 _SEMVER_RE = re.compile(
     r"^\s*v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-.]?(a|alpha|b|beta|rc)\.?(\d+)?)?",
@@ -155,8 +155,8 @@ def download_installer(
     target_dir = Path(dest_dir) if dest_dir is not None else Path(tempfile.gettempdir())
     target_dir.mkdir(parents=True, exist_ok=True)
     safe_ver = re.sub(r"[^a-zA-Z0-9._-]+", "_", release.version or "update")
-    final_path = target_dir / f"RelicScanner-Setup-{safe_ver}.exe"
-    part_path = target_dir / f".RelicScanner-Setup-{safe_ver}.exe.part"
+    final_path = target_dir / f"TennoLens-Setup-{safe_ver}.exe"
+    part_path = target_dir / f".TennoLens-Setup-{safe_ver}.exe.part"
 
     downloaded = 0
     try:

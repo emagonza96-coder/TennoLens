@@ -50,7 +50,7 @@ def test_pick_latest_release_handles_prereleases_and_skips_drafts() -> None:
             "prerelease": True,
             "assets": [
                 {"name": "notes.txt", "browser_download_url": "https://x/notes.txt", "size": 12},
-                {"name": "RelicScanner-Setup-Beta.exe", "browser_download_url": "https://x/0.4.exe", "size": 4096},
+                {"name": "TennoLens-Setup-Beta.exe", "browser_download_url": "https://x/0.4.exe", "size": 4096},
             ],
         },
     ]
@@ -58,7 +58,7 @@ def test_pick_latest_release_handles_prereleases_and_skips_drafts() -> None:
     found = check_for_updates(current_version="0.3.0-beta", fetcher=lambda: sample_releases)
     assert found is not None
     assert found.tag_name == "v0.4.0-beta"
-    assert found.asset_name == "RelicScanner-Setup-Beta.exe"
+    assert found.asset_name == "TennoLens-Setup-Beta.exe"
     assert found.asset_size == 4096
     assert found.prerelease is True
 

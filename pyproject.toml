@@ -3,9 +3,9 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "relicscanner"
+name = "tennolens"
 version = "0.3.0b0"
-description = "Escáner pasivo externo de precios y ducados para recompensas de reliquias en Warframe."
+description = "Asistente pasivo externo para Warframe: reliquias, precios en tiempo real y builds del Arsenal."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -28,10 +28,10 @@ dev = ["pytest>=8.0.0"]
 build = ["pyinstaller>=6.0.0"]
 
 [project.scripts]
-relicscanner = "relicscanner.main:main"
+tennolens = "relicscanner.main:main"
 
 [project.gui-scripts]
-relicscanner-gui = "relicscanner.main:main"
+tennolens-gui = "relicscanner.main:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
