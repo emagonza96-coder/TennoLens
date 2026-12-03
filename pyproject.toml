@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "tennolens"
 version = "0.4.0b0"
 description = "Asistente pasivo externo para Warframe: reliquias, precios en tiempo real y builds del Arsenal."
+authors = [{ name = "emagonza96-coder" }]
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

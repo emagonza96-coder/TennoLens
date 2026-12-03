@@ -3,7 +3,13 @@
 AppId={{A7C4E912-8B31-4D5A-9E20-6F1A4B8C3D90}
 AppName=TennoLens (Beta)
 AppVersion=0.4.0-beta
-AppPublisher=TennoLens
+AppPublisher=emagonza96-coder
+AppPublisherURL=https://github.com/emagonza96-coder/TennoLens
+AppSupportURL=https://github.com/emagonza96-coder/TennoLens/issues
+AppUpdatesURL=https://github.com/emagonza96-coder/TennoLens/releases
+VersionInfoCompany=emagonza96-coder
+VersionInfoProductName=TennoLens
+VersionInfoVersion=0.4.0.0
 DefaultDirName={autopf}\TennoLens
 DefaultGroupName=TennoLens
 OutputDir=..\dist
