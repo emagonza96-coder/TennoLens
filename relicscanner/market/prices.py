@@ -19,6 +19,17 @@ class OrderFetcher(Protocol):
 
 
 @dataclass(frozen=True)
+class MarketOrderBrief:
+    """Resumen compacto de una orden reciente de venta o compra ingame."""
+
+    order_type: str
+    platinum: int
+    quantity: int = 1
+    user_name: str = ""
+    updated_at: str = ""
+
+
+@dataclass(frozen=True)
 class PriceResult:
     """Precio en platino (realista y mínimo) y estado para consola u overlay."""
 
@@ -31,6 +42,21 @@ class PriceResult:
     offer_count: int = 0
     uncertain: bool = False
     error: str | None = None
+    sell_orders: tuple[MarketOrderBrief, ...] = ()
+    buy_orders: tuple[MarketOrderBrief, ...] = ()
+
+    def format_orders_summary(self, order_type: str, include_user: bool = False) -> str:
+        items = self.sell_orders if order_type == "sell" else self.buy_orders
+        if not items:
+            return "sin ofertas"
+        parts: list[str] = []
+        for entry in items:
+            if include_user and entry.user_name:
+                qty_txt = f" x{entry.quantity}" if entry.quantity > 1 else ""
+                parts.append(f"{entry.platinum}pl (@{entry.user_name}{qty_txt})")
+            else:
+                parts.append(f"{entry.platinum}pl")
+        return " · ".join(parts)
 
     def format_price(self, mode: str = "realistic") -> str:
         if self.status == "ok":
@@ -137,6 +163,48 @@ def extract_min_ingame_sell(orders: list[dict[str, Any]]) -> tuple[int | None, i
     return min_p, count
 
 
+def extract_recent_orders(
+    orders: list[dict[str, Any]],
+    order_type: str,
+    limit: int = 3,
+) -> tuple[MarketOrderBrief, ...]:
+    """Extrae las órdenes ingame más recientes de venta ('sell') o compra ('buy')."""
+    matched: list[MarketOrderBrief] = []
+    for order in orders:
+        if not order.get("visible", True):
+            continue
+        if order.get("type") != order_type:
+            continue
+        user = order.get("user") or {}
+        if user.get("status") != "ingame":
+            continue
+        plat = order.get("platinum")
+        if not isinstance(plat, (int, float)) or isinstance(plat, bool):
+            continue
+        qty_raw = order.get("quantity", 1)
+        qty = int(qty_raw) if isinstance(qty_raw, (int, float)) and not isinstance(qty_raw, bool) else 1
+        user_name = str(user.get("ingameName") or user.get("slug") or "").strip()
+        updated_at = str(order.get("updatedAt") or order.get("createdAt") or user.get("lastSeen") or "").strip()
+        matched.append(
+            MarketOrderBrief(
+                order_type=order_type,
+                platinum=int(plat),
+                quantity=max(1, qty),
+                user_name=user_name,
+                updated_at=updated_at,
+            )
+        )
+
+    matched.sort(
+        key=lambda o: (
+            o.updated_at,
+            -o.platinum if order_type == "sell" else o.platinum,
+        ),
+        reverse=True,
+    )
+    return tuple(matched[: max(0, limit)])
+
+
 class PriceLookupService:
     """Resuelve precios combinando órdenes activas y estadísticas de ventas cerradas."""
 
@@ -146,15 +214,27 @@ class PriceLookupService:
 
     def _fetch_for_slug(
         self, url_name: str
-    ) -> tuple[PriceStatus, int | None, int | None, int | None, int, str | None]:
+    ) -> tuple[
+        PriceStatus,
+        int | None,
+        int | None,
+        int | None,
+        int,
+        str | None,
+        tuple[MarketOrderBrief, ...],
+        tuple[MarketOrderBrief, ...],
+    ]:
         try:
             orders = self.client.fetch_orders(url_name)
         except (requests.RequestException, ValueError) as exc:
-            return "network_error", None, None, None, 0, str(exc)
+            return "network_error", None, None, None, 0, str(exc), (), ()
+
+        sell_orders = extract_recent_orders(orders, "sell", limit=3)
+        buy_orders = extract_recent_orders(orders, "buy", limit=3)
 
         min_p, book_typical, count = summarize_ingame_prices(orders)
         if min_p is None:
-            return "no_offers", None, None, None, 0, None
+            return "no_offers", None, None, None, 0, None, sell_orders, buy_orders
 
         typical_p = book_typical
         fetch_stats = getattr(self.client, "fetch_statistics", None)
@@ -175,7 +255,7 @@ class PriceLookupService:
             except (requests.RequestException, ValueError):
                 pass
 
-        return "ok", min_p, typical_p, ducats, count, None
+        return "ok", min_p, typical_p, ducats, count, None, sell_orders, buy_orders
 
     def lookup_match(self, match: MatchResult) -> PriceResult:
         return self.lookup_matches([match])[0]
@@ -187,7 +267,19 @@ class PriceLookupService:
             if slug and slug not in unique_slugs:
                 unique_slugs.append(slug)
 
-        fetched: dict[str, tuple[PriceStatus, int | None, int | None, int | None, int, str | None]] = {}
+        fetched: dict[
+            str,
+            tuple[
+                PriceStatus,
+                int | None,
+                int | None,
+                int | None,
+                int,
+                str | None,
+                tuple[MarketOrderBrief, ...],
+                tuple[MarketOrderBrief, ...],
+            ],
+        ] = {}
         if unique_slugs:
             workers = min(self.max_workers, len(unique_slugs))
             with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -211,7 +303,7 @@ class PriceLookupService:
             else:
                 slug = match.url_name
                 assert slug is not None
-                status, min_p, typical_p, ducats, count, err = fetched[slug]
+                status, min_p, typical_p, ducats, count, err, sell_orders, buy_orders = fetched[slug]
                 results.append(
                     PriceResult(
                         url_name=slug,
@@ -223,6 +315,8 @@ class PriceLookupService:
                         offer_count=count,
                         uncertain=(match.status == "uncertain"),
                         error=err,
+                        sell_orders=sell_orders,
+                        buy_orders=buy_orders,
                     )
                 )
         return results

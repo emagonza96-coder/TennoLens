@@ -10,7 +10,7 @@ import time
 import pytest
 
 from relicscanner.core.pipeline import SlotScanResult
-from relicscanner.market.prices import PriceResult
+from relicscanner.market.prices import MarketOrderBrief, PriceResult
 from relicscanner.matching.catalog import CatalogItem
 from relicscanner.matching.matcher import MatchResult
 from relicscanner.ocr.base import OcrResult
@@ -180,3 +180,70 @@ def test_price_overlay_applies_noactivate_styles_and_autohides() -> None:
             break
         time.sleep(0.01)
     assert submitted_queries == ["Plano de Chasis De Lavos Prime"]
+
+
+def test_format_overlay_rows_populates_recent_sell_and_buy_lines() -> None:
+    blade = CatalogItem("glaive_prime_blade", "Glaive Prime Blade", "Hoja De Glaive Prime")
+    slot = SlotScanResult(
+        0,
+        OcrResult("Glaive", 1.0),
+        MatchResult("Glaive", "glaive", blade, 1.0, "accepted", "es"),
+        PriceResult(
+            "glaive_prime_blade",
+            "Hoja De Glaive Prime",
+            "ok",
+            min_platinum=18,
+            typical_platinum=20,
+            ducats=45,
+            sell_orders=[
+                MarketOrderBrief("sell", 20, 1, "S1", "2026-12-01T12:00:00Z"),
+                MarketOrderBrief("sell", 18, 2, "S2", "2026-12-01T11:00:00Z"),
+            ],
+            buy_orders=[
+                MarketOrderBrief("buy", 15, 3, "B1", "2026-12-01T11:30:00Z"),
+            ],
+        ),
+    )
+    rows = format_overlay_rows([slot], price_mode="realistic")
+    assert len(rows) == 1
+    assert rows[0].price_text == "20pl (mín 18pl)"
+    assert rows[0].ducats_text == "45 duc"
+    assert rows[0].sell_line == "20pl · 18pl"
+    assert rows[0].buy_line == "15pl"
+
+
+def test_format_overlay_rows_assigns_decision_badges_and_compact_vc() -> None:
+    from relicscanner.ui.overlay import _compact_orders_brief
+
+    zylok = CatalogItem("zylok_prime_barrel", "Zylok Prime Barrel", "Cañón De Zylok Prime")
+    glaive = CatalogItem("glaive_prime_blade", "Glaive Prime Blade", "Hoja De Glaive Prime")
+    forma = CatalogItem("__non_tradable_forma__", "Forma Blueprint", "Plano de Forma", tradable=False)
+
+    slots = [
+        SlotScanResult(
+            0,
+            OcrResult("Forma", 1.0),
+            MatchResult("Forma", "forma", forma, 1.0, "non_tradable", "es"),
+            PriceResult(None, "Plano de Forma", "non_tradable", ducats=0),
+        ),
+        SlotScanResult(
+            1,
+            OcrResult("Zylok", 1.0),
+            MatchResult("Zylok", "zylok", zylok, 1.0, "accepted", "es"),
+            PriceResult("zylok_prime_barrel", "Cañón De Zylok Prime", "ok", 17, 19, ducats=45),
+        ),
+        SlotScanResult(
+            2,
+            OcrResult("Glaive", 1.0),
+            MatchResult("Glaive", "glaive", glaive, 1.0, "accepted", "es"),
+            PriceResult("glaive_prime_blade", "Hoja De Glaive Prime", "ok", 12, 14, ducats=100),
+        ),
+    ]
+    rows = format_overlay_rows(slots, price_mode="realistic")
+    assert [(r.badge_text, r.best_ducats, r.highlight) for r in rows] == [
+        ("NO COMERC.", False, False),
+        ("★ MEJOR", False, True),
+        ("◆ 100 DUC", True, False),
+    ]
+    assert _compact_orders_brief("44pl · 46pl · 48pl") == "44·46pl"
+    assert _compact_orders_brief("") == "—"

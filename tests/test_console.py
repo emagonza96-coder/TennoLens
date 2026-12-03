@@ -123,3 +123,40 @@ def test_console_run_loop_exits_on_eof() -> None:
 
     ui._input_fn = raise_eof
     ui.run()
+
+
+def test_console_price_shows_recent_sellers_and_buyers() -> None:
+    catalog = [
+        CatalogItem("glaive_prime_blade", "Glaive Prime Blade", "Hoja De Glaive Prime"),
+    ]
+    matcher = ItemMatcher(catalog, ThresholdsConfig(accept=0.85, uncertain=0.60))
+    session = _FakeSession(
+        {
+            "/v2/orders/item/glaive_prime_blade/top": {
+                "data": {
+                    "sell": [
+                        {"platinum": 45, "quantity": 1, "visible": True, "user": {"status": "ingame", "ingameName": "VendedorA", "lastSeen": "2026-12-01T10:00:00Z"}},
+                        {"platinum": 47, "quantity": 2, "visible": True, "user": {"status": "ingame", "ingameName": "VendedorB", "lastSeen": "2026-12-01T12:00:00Z"}},
+                    ],
+                    "buy": [
+                        {"platinum": 38, "quantity": 3, "visible": True, "user": {"status": "ingame", "ingameName": "CompradorX", "lastSeen": "2026-12-01T11:30:00Z"}},
+                    ],
+                }
+            },
+            "/v1/items/glaive_prime_blade/statistics": {"payload": {"statistics_closed": {"48hours": [{"volume": 8, "wa_price": 46.0}], "90days": []}}},
+            "/v2/item/glaive_prime_blade": {"data": {"ducats": 45}},
+        }
+    )
+    client = MarketClient(min_interval_s=0.0, session=session, sleep_fn=lambda _: None)
+    service = PriceLookupService(client, max_workers=1)
+    out = io.StringIO()
+    feat = PriceFeature(get_matcher=lambda: matcher, price_service=service, language="es", output=out)
+    reg = FeatureRegistry()
+    reg.register(feat)
+    ui = ConsoleUI(registry=reg, on_quit=lambda: None, output=out)
+
+    assert ui.dispatch_line("price hoja de glaive prime") is True
+    text = out.getvalue()
+    assert "Hoja De Glaive Prime — 46pl (mín 45pl) · 45 duc" in text
+    assert "Vendedores (act.):   47pl (@VendedorB x2) · 45pl (@VendedorA)" in text
+    assert "Compradores (act.):  38pl (@CompradorX x3)" in text

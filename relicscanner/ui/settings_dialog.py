@@ -20,6 +20,7 @@ from relicscanner.core.config import (
 )
 from relicscanner.ocr.preprocess import WARFRAME_UI_THEMES
 from relicscanner.ui import theme
+from relicscanner.ui.theme import SlimScrollbar, bind_mousewheel_recursive
 
 
 def format_tk_keysym_to_hotkey(event: tk.Event[Any]) -> str | None:
@@ -92,6 +93,7 @@ class SettingsForm(tk.Frame):
         self._seconds_var = tk.StringVar()
         self._auto_var = tk.BooleanVar()
         self._cooldown_var = tk.StringVar()
+        self._auto_updates_var = tk.BooleanVar()
         self._hotkey_var = tk.StringVar()
         self._search_hk_var = tk.StringVar()
         self._builds_hk_var = tk.StringVar()
@@ -101,6 +103,7 @@ class SettingsForm(tk.Frame):
         self._reg_right = tk.StringVar()
         self._reg_bottom = tk.StringVar()
         self._save_msg_var = tk.StringVar()
+        self._active_hk_cancel: Callable[[], None] | None = None
 
         self._build_widgets()
         self.load_from_config(cfg)
@@ -118,6 +121,7 @@ class SettingsForm(tk.Frame):
         self._seconds_var.set(str(cfg.overlay.seconds))
         self._auto_var.set(cfg.auto_detect.enabled)
         self._cooldown_var.set(f"{cfg.auto_detect.cooldown_s:g}")
+        self._auto_updates_var.set(bool(getattr(cfg, "auto_check_updates", True)))
         self._hotkey_var.set(cfg.hotkey)
         self._search_hk_var.set(cfg.search_hotkey)
         self._builds_hk_var.set(cfg.builds_hotkey)
@@ -128,30 +132,44 @@ class SettingsForm(tk.Frame):
         self._reg_bottom.set(f"{cfg.region.bottom:.3f}")
 
     def _build_widgets(self) -> None:
-        self.columnconfigure(1, weight=1)
-        self.columnconfigure(3, weight=1)
+        scroll_wrap = tk.Frame(self, bg=theme.BG)
+        scroll_wrap.pack(fill="both", expand=True)
+
+        canvas = tk.Canvas(scroll_wrap, bg=theme.BG, highlightthickness=0)
+        vbar = SlimScrollbar(scroll_wrap, orient="vertical", command=canvas.yview, thickness=6)
+        canvas.configure(yscrollcommand=vbar.set)
+        vbar.pack(side="right", fill="y", padx=(4, 0))
+        canvas.pack(side="left", fill="both", expand=True)
+
+        form = tk.Frame(canvas, bg=theme.BG, padx=2, pady=2)
+        win_id = canvas.create_window((0, 0), window=form, anchor="nw")
+        form.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
+
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
 
         def add_field(r: int, c: int, label: str, widget: tk.Widget) -> None:
             tk.Label(
-                self, text=label, bg=theme.BG, fg=theme.MUTED, font=("Segoe UI", 9), anchor="w"
+                form, text=label, bg=theme.BG, fg=theme.MUTED, font=("Segoe UI", 9), anchor="w"
             ).grid(row=r, column=c * 2, sticky="w", pady=4, padx=(8 if c else 0, 6))
             widget.grid(row=r, column=c * 2 + 1, sticky="ew", pady=4, padx=(0, 8 if c == 0 else 0))
 
-        add_field(0, 0, "Monitor:", ttk.Combobox(self, textvariable=self._mon_var, values=self._mon_options, state="readonly"))
-        add_field(0, 1, "Idioma:", ttk.Combobox(self, textvariable=self._lang_var, values=["auto", "es", "en"], state="readonly"))
-        add_field(1, 0, "Tema UI Warframe:", ttk.Combobox(self, textvariable=self._theme_var, values=self._theme_labels, state="readonly"))
-        add_field(1, 1, "Jugadores:", ttk.Combobox(self, textvariable=self._players_var, values=["auto", "1", "2", "3", "4"], state="readonly"))
-        add_field(2, 0, "Precio mostrado:", ttk.Combobox(self, textvariable=self._price_mode_var, values=["realistic", "min"], state="readonly"))
-        add_field(2, 1, "Esquina (1p):", ttk.Combobox(self, textvariable=self._corner_var, values=["top-right", "top-left", "bottom-right", "bottom-left"], state="readonly"))
-        add_field(3, 0, "Duración overlay (s):", tk.Spinbox(self, from_=3, to=30, textvariable=self._seconds_var, bg=theme.CARD_BG, fg=theme.TEXT, relief="flat"))
-        add_field(3, 1, "Cooldown auto (s):", tk.Spinbox(self, from_=0, to=60, textvariable=self._cooldown_var, bg=theme.CARD_BG, fg=theme.TEXT, relief="flat"))
+        add_field(0, 0, "Monitor:", ttk.Combobox(form, textvariable=self._mon_var, values=self._mon_options, state="readonly"))
+        add_field(0, 1, "Idioma:", ttk.Combobox(form, textvariable=self._lang_var, values=["auto", "es", "en"], state="readonly"))
+        add_field(1, 0, "Tema UI Warframe:", ttk.Combobox(form, textvariable=self._theme_var, values=self._theme_labels, state="readonly"))
+        add_field(1, 1, "Jugadores:", ttk.Combobox(form, textvariable=self._players_var, values=["auto", "1", "2", "3", "4"], state="readonly"))
+        add_field(2, 0, "Precio mostrado:", ttk.Combobox(form, textvariable=self._price_mode_var, values=["realistic", "min"], state="readonly"))
+        add_field(2, 1, "Esquina (1p):", ttk.Combobox(form, textvariable=self._corner_var, values=["top-right", "top-left", "bottom-right", "bottom-left"], state="readonly"))
+        add_field(3, 0, "Duración overlay (s):", tk.Spinbox(form, from_=3, to=30, textvariable=self._seconds_var, bg=theme.CARD_BG, fg=theme.TEXT, relief="flat"))
+        add_field(3, 1, "Cooldown auto (s):", tk.Spinbox(form, from_=0, to=60, textvariable=self._cooldown_var, bg=theme.CARD_BG, fg=theme.TEXT, relief="flat"))
 
         add_field(
             4,
             0,
             "Auto-detección:",
             tk.Checkbutton(
-                self,
+                form,
                 text="Activa (4 Hz)",
                 variable=self._auto_var,
                 bg=theme.BG,
@@ -162,26 +180,55 @@ class SettingsForm(tk.Frame):
                 anchor="w",
             ),
         )
+        add_field(
+            4,
+            1,
+            "Actualizaciones:",
+            tk.Checkbutton(
+                form,
+                text="Buscar al iniciar",
+                variable=self._auto_updates_var,
+                bg=theme.BG,
+                fg=theme.TEXT,
+                selectcolor=theme.CARD_BG,
+                activebackground=theme.BG,
+                activeforeground=theme.TEXT,
+                anchor="w",
+            ),
+        )
 
         def make_hotkey_picker(target_var: tk.StringVar) -> tk.Frame:
-            fr = tk.Frame(self, bg=theme.BG)
+            fr = tk.Frame(form, bg=theme.BG)
             tk.Entry(fr, textvariable=target_var, bg=theme.CARD_BG, fg=theme.GOLD, relief="flat", width=12).pack(side="left", fill="x", expand=True)
             btn = tk.Button(fr, text="Tecla...", bg=theme.SURFACE_ALT, fg=theme.TEXT, relief="flat", padx=7, cursor="hand2")
             btn.pack(side="right", padx=(5, 0))
 
             def start_capture() -> None:
+                if self._active_hk_cancel is not None:
+                    self._active_hk_cancel()
                 top = self.winfo_toplevel()
-                btn.configure(text="Pulsa...", fg=theme.GOLD)
+                btn.configure(text="Pulsa (Esc)...", fg=theme.GOLD)
+
+                def cancel_capture(_e: Any = None) -> None:
+                    btn.configure(text="Tecla...", fg=theme.TEXT)
+                    top.unbind("<KeyPress>")
+                    top.unbind("<FocusOut>")
+                    if self._active_hk_cancel is cancel_capture:
+                        self._active_hk_cancel = None
 
                 def on_key(event: tk.Event[Any]) -> str:
+                    if str(getattr(event, "keysym", "")).upper() == "ESCAPE":
+                        cancel_capture()
+                        return "break"
                     spec = format_tk_keysym_to_hotkey(event)
                     if spec is not None:
                         target_var.set(spec)
-                    btn.configure(text="Tecla...", fg=theme.TEXT)
-                    top.unbind("<KeyPress>")
+                        cancel_capture()
                     return "break"
 
+                self._active_hk_cancel = cancel_capture
                 top.bind("<KeyPress>", on_key)
+                top.bind("<FocusOut>", cancel_capture)
 
             btn.configure(command=start_capture)
             return fr
@@ -189,10 +236,10 @@ class SettingsForm(tk.Frame):
         add_field(5, 0, "Atajo escanear:", make_hotkey_picker(self._hotkey_var))
         add_field(5, 1, "Atajo buscador:", make_hotkey_picker(self._search_hk_var))
         add_field(6, 0, "Atajo builds:", make_hotkey_picker(self._builds_hk_var))
-        add_field(6, 1, "Idioma mods builds:", ttk.Combobox(self, textvariable=self._builds_lang_var, values=["es", "en"], state="readonly"))
+        add_field(6, 1, "Idioma mods builds:", ttk.Combobox(form, textvariable=self._builds_lang_var, values=["es", "en"], state="readonly"))
 
         reg_frame = tk.LabelFrame(
-            self,
+            form,
             text=" Encuadre de nombres (fracciones 0.0–1.0) ",
             bg=theme.BG,
             fg=theme.GOLD,
@@ -247,8 +294,11 @@ class SettingsForm(tk.Frame):
             cursor="hand2",
         ).grid(row=2, column=0, columnspan=8, sticky="e")
 
+        bind_mousewheel_recursive(form, canvas)
+
+        tk.Frame(self, bg=theme.BORDER, height=1).pack(fill="x", pady=(6, 0))
         btns = tk.Frame(self, bg=theme.BG)
-        btns.grid(row=8, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+        btns.pack(fill="x", pady=(8, 0))
 
         tk.Label(
             btns, textvariable=self._save_msg_var, bg=theme.BG, fg=theme.GREEN, font=("Segoe UI", 9, "bold")
@@ -291,6 +341,7 @@ class SettingsForm(tk.Frame):
                     players=players_raw,
                     language=self._lang_var.get(),
                     builds_language=self._builds_lang_var.get() or "es",
+                    auto_check_updates=bool(self._auto_updates_var.get()),
                     ui_theme=theme_key,
                     region=RegionConfig(
                         left=float(self._reg_left.get()),

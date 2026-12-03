@@ -295,6 +295,7 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
         builds_lookup_fn=session.lookup_builds,
         builds_detail_fn=session.load_build_detail,
         builds_scan_fn=session.scan_upgrade_and_list_builds,
+        builds_variants_fn=session.equipment_variants,
     )
     def set_overlay_pause(reason: str, active: bool) -> None:
         paused_now = session.set_relic_scanner_paused(reason, active)
@@ -371,6 +372,14 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
                 rel = check_for_updates()
                 if rel is not None:
                     app_box[0].post_update_available(rel)
+                    try:
+                        if tray_box[0] is not None and app_box[0].root.state() == "withdrawn":
+                            tray_box[0].notify(
+                                f"Actualización disponible (v{rel.version})",
+                                "Abre TennoLens desde la bandeja para ver las notas o instalar.",
+                            )
+                    except Exception:
+                        pass
             except Exception:
                 pass
 

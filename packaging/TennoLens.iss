@@ -2,7 +2,7 @@
 [Setup]
 AppId={{A7C4E912-8B31-4D5A-9E20-6F1A4B8C3D90}
 AppName=TennoLens (Beta)
-AppVersion=0.3.0-beta
+AppVersion=0.4.0-beta
 AppPublisher=TennoLens
 DefaultDirName={autopf}\TennoLens
 DefaultGroupName=TennoLens

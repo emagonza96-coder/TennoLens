@@ -63,6 +63,7 @@ class RelicScannerApp:
         builds_lookup_fn: Callable[[str], Any] | None = None,
         builds_detail_fn: Callable[[str], Any] | None = None,
         builds_scan_fn: Callable[[], Any] | None = None,
+        builds_variants_fn: Callable[[Any], list[Any]] | None = None,
     ) -> None:
         self.cfg = config
         self.monitors = monitors
@@ -84,6 +85,7 @@ class RelicScannerApp:
         self._builds_lookup_fn = builds_lookup_fn
         self._builds_detail_fn = builds_detail_fn
         self._builds_scan_fn = builds_scan_fn
+        self._builds_variants_fn = builds_variants_fn
         self._builds_panel: BuildsBrowserPanel | None = None
 
         self.auto_enabled = config.auto_detect.enabled
@@ -148,13 +150,26 @@ class RelicScannerApp:
         ).pack(side="left")
         tk.Label(
             title_row,
-            text=f"v{__version__} · Pasivo",
+            text=f"v{__version__}",
             bg=theme.SURFACE_ALT,
             fg=theme.MUTED,
             font=("Segoe UI", 8, "bold"),
             padx=8,
             pady=2,
         ).pack(side="left", padx=(8, 0))
+        self._check_upd_btn = tk.Button(
+            title_row,
+            text="↻ Buscar act.",
+            command=lambda: self._check_updates_async(manual=True),
+            bg=theme.SURFACE_ALT,
+            fg=theme.GOLD,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2,
+            cursor="hand2",
+        )
+        self._check_upd_btn.pack(side="left", padx=(6, 0))
 
         self._pill_btn = tk.Button(
             title_row,
@@ -273,6 +288,7 @@ class RelicScannerApp:
                 lookup_builds_fn=self._builds_lookup_fn,
                 load_detail_fn=self._builds_detail_fn,
                 on_scan_upgrade_fn=self._trigger_builds_scan_for_tab if self._builds_scan_fn is not None else None,
+                variants_fn=self._builds_variants_fn,
                 initial_language=self.cfg.builds_language,
                 scan_hotkey_label=self.cfg.builds_hotkey or "—",
             )
@@ -298,22 +314,9 @@ class RelicScannerApp:
         )
         self._foot_lbl.pack(side="left", fill="x", expand=True)
 
-        self._check_upd_btn = tk.Button(
+        self._tray_btn = tk.Button(
             footer,
-            text="Buscar actualización",
-            command=lambda: self._check_updates_async(manual=True),
-            bg=theme.SURFACE_ALT,
-            fg=theme.GOLD,
-            relief="flat",
-            font=("Segoe UI", 8),
-            padx=8,
-            pady=4,
-            cursor="hand2",
-        )
-        self._check_upd_btn.pack(side="right", padx=(6, 0))
-        tk.Button(
-            footer,
-            text="Ocultar en bandeja",
+            text="Minimizar",
             command=self.hide_to_tray,
             bg=theme.SURFACE_ALT,
             fg=theme.TEXT,
@@ -322,7 +325,9 @@ class RelicScannerApp:
             padx=8,
             pady=4,
             cursor="hand2",
-        ).pack(side="right", padx=(6, 0))
+        )
+        if not self.has_tray:
+            self._tray_btn.pack(side="right", padx=(6, 0))
         tk.Button(
             footer,
             text="Salir",
@@ -421,6 +426,9 @@ class RelicScannerApp:
         self._search_entry.bind("<KeyRelease>", self._on_search_key)
         self._search_entry.bind("<Return>", self._on_search_submit)
         self._search_entry.bind("<Tab>", self._on_search_tab)
+        self._search_entry.bind("<Down>", lambda _e: self._on_search_move(1))
+        self._search_entry.bind("<Up>", lambda _e: self._on_search_move(-1))
+        self._search_entry.bind("<Escape>", self._hide_search_suggestions)
 
         tk.Button(
             s_row,
@@ -446,6 +454,7 @@ class RelicScannerApp:
             font=("Segoe UI", 9),
             activestyle="none",
         )
+        self._sugg_list.bind("<ButtonRelease-1>", self._on_sugg_pick)
         self._sugg_list.bind("<Double-Button-1>", self._on_sugg_pick)
         self._sugg_list.bind("<Return>", self._on_sugg_pick)
 
@@ -655,6 +664,25 @@ class RelicScannerApp:
             self._search_entry.icursor(tk.END)
         return "break"
 
+    def _on_search_move(self, delta: int) -> str:
+        if not self._search_suggestions or not self._sugg_list.winfo_ismapped():
+            return "break"
+        sel = self._sugg_list.curselection()
+        count = len(self._search_suggestions)
+        if sel:
+            nxt = (int(sel[0]) + delta) % count
+        else:
+            nxt = 0 if delta >= 0 else count - 1
+        self._sugg_list.selection_clear(0, tk.END)
+        self._sugg_list.selection_set(nxt)
+        self._sugg_list.activate(nxt)
+        self._sugg_list.see(nxt)
+        return "break"
+
+    def _hide_search_suggestions(self, _event: tk.Event[Any] | None = None) -> str:
+        self._sugg_list.pack_forget()
+        return "break"
+
     def _on_sugg_pick(self, _event: tk.Event[Any]) -> None:
         sel = self._sugg_list.curselection()
         if not sel:
@@ -753,14 +781,41 @@ class RelicScannerApp:
                 anchor="w",
             ).pack(fill="x", pady=(6, 4))
 
-            tk.Label(
-                card,
-                text=row.price_text,
-                bg=theme.CARD_BG,
-                fg=fg_price,
-                font=("Segoe UI", 10, "bold"),
-                anchor="w",
-            ).pack(fill="x", side="bottom")
+            has_orders = len(rows) == 1 and bool(row.sell_line or row.buy_line)
+            if has_orders:
+                tk.Label(
+                    card,
+                    text=row.price_text,
+                    bg=theme.CARD_BG,
+                    fg=fg_price,
+                    font=("Segoe UI", 10, "bold"),
+                    anchor="w",
+                ).pack(fill="x", side="top", pady=(0, 6))
+                tk.Label(
+                    card,
+                    text=f"Vendedores (act.): {row.sell_line or 'sin ofertas'}",
+                    bg=theme.CARD_BG,
+                    fg=theme.GREEN if row.sell_line else theme.MUTED,
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                ).pack(fill="x", side="top", pady=(0, 2))
+                tk.Label(
+                    card,
+                    text=f"Compradores (act.): {row.buy_line or 'sin ofertas'}",
+                    bg=theme.CARD_BG,
+                    fg="#38BDF8" if row.buy_line else theme.MUTED,
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                ).pack(fill="x", side="top")
+            else:
+                tk.Label(
+                    card,
+                    text=row.price_text,
+                    bg=theme.CARD_BG,
+                    fg=fg_price,
+                    font=("Segoe UI", 10, "bold"),
+                    anchor="w",
+                ).pack(fill="x", side="bottom")
 
     def _copy_summary(self) -> None:
         if not self._last_slots:

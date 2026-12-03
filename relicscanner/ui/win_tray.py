@@ -132,7 +132,8 @@ class WinTrayIcon:
     def _tooltip_text(self) -> str:
         state = "Auto ON" if self._is_auto_enabled() else "Auto PAUSA"
         search = self.search_label or "—"
-        return f"TennoLens ({state}) | {self.scan_label} / {search}"[:127]
+        builds = self.builds_label or "—"
+        return f"TennoLens ({state}) | {self.scan_label} / {search} / {builds}"[:127]
 
     def start(self) -> bool:
         """Crea la ventana oculta y añade el icono a la bandeja en un hilo dedicado."""

@@ -19,6 +19,7 @@ from relicscanner.builds.client import (
 )
 from relicscanner.builds.upgrade_ocr import UpgradeScanResult
 from relicscanner.ui import theme
+from relicscanner.ui.theme import SlimScrollbar, bind_mousewheel_recursive
 
 _POLARITY_COLORS: dict[str, str] = {
     "madurai": "#EF4444",
@@ -56,6 +57,7 @@ class BuildsBrowserPanel(tk.Frame):
         lookup_builds_fn: Callable[[str], tuple[EquipmentMatch, list[BuildSummary], list[EquipmentItem]]],
         load_detail_fn: Callable[[str], BuildDetail],
         on_scan_upgrade_fn: Callable[[], None] | None = None,
+        variants_fn: Callable[[EquipmentItem | None], list[EquipmentItem]] | None = None,
         initial_language: str = "es",
         scan_hotkey_label: str = "F7",
         on_close: Callable[[], None] | None = None,
@@ -66,6 +68,7 @@ class BuildsBrowserPanel(tk.Frame):
         self._lookup_fn = lookup_builds_fn
         self._load_detail_fn = load_detail_fn
         self._on_scan_upgrade_fn = on_scan_upgrade_fn
+        self._variants_fn = variants_fn
         self._on_close = on_close
         self._compact = compact
         self._scan_hotkey_label = scan_hotkey_label
@@ -225,9 +228,9 @@ class BuildsBrowserPanel(tk.Frame):
         wrap.pack(fill="both", expand=True)
 
         self._canvas = tk.Canvas(wrap, bg=theme.BG, highlightthickness=0)
-        vbar = tk.Scrollbar(wrap, orient="vertical", command=self._canvas.yview)
+        vbar = SlimScrollbar(wrap, orient="vertical", command=self._canvas.yview, thickness=6)
         self._canvas.configure(yscrollcommand=vbar.set)
-        vbar.pack(side="right", fill="y")
+        vbar.pack(side="right", fill="y", padx=(3, 0))
         self._canvas.pack(side="left", fill="both", expand=True)
 
         self._content = tk.Frame(self._canvas, bg=theme.BG, padx=8, pady=8)
@@ -316,12 +319,44 @@ class BuildsBrowserPanel(tk.Frame):
         q_mark = " ?" if match.status == "uncertain" else ""
         self._banner_var.set(f"Top Builds · {eq_name}{q_mark}{cap_txt} ({len(builds)})")
 
+        if self._variants_fn is not None:
+            try:
+                variants = list(self._variants_fn(match.item))
+            except Exception:
+                variants = []
+            if len(variants) > 1:
+                v_row = tk.Frame(self._content, bg=theme.BG)
+                v_row.pack(fill="x", pady=(0, 8))
+                tk.Label(
+                    v_row,
+                    text="Variantes:",
+                    bg=theme.BG,
+                    fg=theme.MUTED,
+                    font=("Segoe UI", 8, "bold"),
+                ).pack(side="left", padx=(0, 6))
+                for var_item in variants:
+                    is_active = var_item.unique_name == match.item.unique_name
+                    tk.Button(
+                        v_row,
+                        text=var_item.display_name(self.language),
+                        command=lambda u=var_item.unique_name: self._run_lookup_async(u),
+                        bg=theme.GOLD if is_active else theme.SURFACE_ALT,
+                        fg="#111827" if is_active else theme.TEXT,
+                        relief="flat",
+                        font=("Segoe UI", 8, "bold"),
+                        padx=8,
+                        pady=3,
+                        cursor="hand2",
+                    ).pack(side="left", padx=(0, 4))
+
         if not builds:
             self._render_empty_builds(match.item)
+            bind_mousewheel_recursive(self._content, self._canvas)
             return
 
         for idx, b in enumerate(builds):
             self._render_build_summary_row(idx, b)
+        bind_mousewheel_recursive(self._content, self._canvas)
 
     def show_build_detail(self, detail: BuildDetail) -> None:
         self.current_detail = detail
@@ -568,6 +603,8 @@ class BuildsBrowserPanel(tk.Frame):
                 pady=2,
                 cursor="hand2",
             ).pack(side="right")
+
+        bind_mousewheel_recursive(self._content, self._canvas)
 
     def _render_mini_slot(self, parent: tk.Misc, role_label: str, mod: ModSlotEntry | None) -> tk.Frame:
         border = _POLARITY_COLORS.get(mod.polarity, theme.BORDER) if mod else theme.BORDER

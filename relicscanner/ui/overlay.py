@@ -6,6 +6,7 @@ import ctypes
 import queue
 import re
 import sys
+import time
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -51,6 +52,17 @@ class OverlayRow:
     ducats_text: str = ""
     highlight: bool = False
     kind: str = "ok"
+    sell_line: str = ""
+    buy_line: str = ""
+    badge_text: str = ""
+    best_ducats: bool = False
+
+
+def _compact_orders_brief(line: str, max_items: int = 2) -> str:
+    if not line or line == "sin ofertas":
+        return "—"
+    parts = [p.strip().removesuffix("pl") for p in line.split("·") if p.strip()][:max_items]
+    return "·".join(parts) + "pl" if parts else "—"
 
 
 def abbreviate_item_name(name: str, max_len: int = 28) -> str:
@@ -76,22 +88,26 @@ def format_overlay_rows(
     slots: list[SlotScanResult],
     price_mode: str = "realistic",
 ) -> list[OverlayRow]:
-    """Convierte resultados de escaneo en tarjetas/renglones destacando el mayor platino."""
+    """Convierte resultados de escaneo en tarjetas/renglones destacando el mayor platino y ducados."""
     values: list[int] = []
+    ducats_vals: list[int] = []
     for slot in slots:
         p = slot.price
         if p is not None and p.status == "ok":
             val = p.min_platinum if price_mode == "min" else (p.typical_platinum or p.min_platinum)
             if val is not None:
                 values.append(val)
+            if p.ducats is not None and slot.match.status != "uncertain":
+                ducats_vals.append(p.ducats)
     best_val = max(values) if values else 0
+    max_ducats = max(ducats_vals) if ducats_vals else 0
 
     rows: list[OverlayRow] = []
-    for slot in slots:
+    for idx, slot in enumerate(slots):
         m = slot.match
         p = slot.price
         if m.status == "unrecognized":
-            rows.append(OverlayRow(name="No reconocido", price_text="—", kind="muted"))
+            rows.append(OverlayRow(name="No reconocido", price_text="—", kind="muted", badge_text="SIN OCR"))
             continue
 
         short_name = abbreviate_item_name(m.display_name)
@@ -99,6 +115,8 @@ def format_overlay_rows(
             short_name = f"{short_name} ?"
 
         ducats_text = p.format_ducats() if p is not None else ""
+        sell_line = p.format_orders_summary("sell") if (p is not None and p.sell_orders) else ""
+        buy_line = p.format_orders_summary("buy") if (p is not None and p.buy_orders) else ""
 
         if m.status == "non_tradable":
             rows.append(
@@ -107,19 +125,34 @@ def format_overlay_rows(
                     price_text="no comerc.",
                     ducats_text=ducats_text or "0 duc",
                     kind="muted",
+                    badge_text="NO COMERC.",
                 )
             )
             continue
 
         if p is None:
-            rows.append(OverlayRow(name=short_name, price_text="...", kind="muted"))
+            rows.append(OverlayRow(name=short_name, price_text="...", kind="muted", badge_text=f"#{idx + 1}"))
             continue
 
         price_text = p.format_price(mode=price_mode)
         if p.status == "ok":
             val = p.min_platinum if price_mode == "min" else (p.typical_platinum or p.min_platinum or 0)
             is_best = best_val > 0 and val == best_val
+            is_best_ducats = (
+                (not is_best)
+                and m.status != "uncertain"
+                and max_ducats >= 45
+                and (p.ducats or 0) == max_ducats
+            )
             kind = "uncertain" if m.status == "uncertain" else ("best" if is_best else "ok")
+            if m.status == "uncertain":
+                badge_text = "~ DUDOSO"
+            elif is_best:
+                badge_text = "★ MEJOR"
+            elif is_best_ducats:
+                badge_text = f"◆ {p.ducats} DUC"
+            else:
+                badge_text = f"#{idx + 1}"
             rows.append(
                 OverlayRow(
                     name=short_name,
@@ -127,15 +160,23 @@ def format_overlay_rows(
                     ducats_text=ducats_text,
                     highlight=is_best,
                     kind=kind,
+                    sell_line=sell_line,
+                    buy_line=buy_line,
+                    badge_text=badge_text,
+                    best_ducats=is_best_ducats,
                 )
             )
         else:
+            badge_text = "SIN OFERTAS" if p.status == "no_offers" else "SIN RED"
             rows.append(
                 OverlayRow(
                     name=short_name,
                     price_text=price_text,
                     ducats_text=ducats_text,
                     kind="muted",
+                    sell_line=sell_line,
+                    buy_line=buy_line,
+                    badge_text=badge_text,
                 )
             )
     return rows
@@ -266,7 +307,9 @@ class PriceOverlay:
         self._root: tk.Tk | tk.Toplevel | None = None
         self._container: tk.Frame | None = None
         self._hide_after_id: str | None = None
+        self._progress_after_id: str | None = None
         self._poll_after_id: str | None = None
+        self._countdown_lbl: tk.Label | None = None
         self._search_popup = SearchPopup(
             suggest_fn=suggest_fn,
             on_submit=on_search_submit,
@@ -343,8 +386,18 @@ class PriceOverlay:
         parent = ctypes.windll.user32.GetParent(wid)
         return int(parent or wid)
 
+    def _cancel_progress_timer(self) -> None:
+        if self._progress_after_id is not None and self._root is not None:
+            try:
+                self._root.after_cancel(self._progress_after_id)
+            except tk.TclError:
+                pass
+        self._progress_after_id = None
+
     def _hide(self) -> None:
         self._hide_after_id = None
+        self._cancel_progress_timer()
+        self._countdown_lbl = None
         if self._root is not None:
             self._root.withdraw()
             if self.auto_exit_on_hide and self._master is None:
@@ -407,72 +460,234 @@ class PriceOverlay:
                     anchor="e",
                 ).pack(side="right")
 
+            if len(rows) == 1 and (rows[0].sell_line or rows[0].buy_line):
+                sep = tk.Frame(inner, bg=self._BORDER, height=1)
+                sep.pack(fill="x", pady=(6, 4))
+                for label_txt, val_txt, val_col in (
+                    ("Vendedores (act.):", rows[0].sell_line or "sin ofertas", theme.GREEN),
+                    ("Compradores (act.):", rows[0].buy_line or "sin ofertas", "#38BDF8"),
+                ):
+                    r_fr = tk.Frame(inner, bg=theme.SURFACE, padx=6, pady=3)
+                    r_fr.pack(fill="x", pady=1)
+                    tk.Label(
+                        r_fr,
+                        text=label_txt,
+                        bg=theme.SURFACE,
+                        fg=val_col,
+                        font=("Segoe UI", 8, "bold"),
+                        anchor="w",
+                    ).pack(side="left", padx=(0, 10))
+                    tk.Label(
+                        r_fr,
+                        text=val_txt,
+                        bg=theme.SURFACE,
+                        fg=theme.TEXT,
+                        font=("Consolas", 9, "bold"),
+                        anchor="e",
+                    ).pack(side="right")
+
         self._root.update_idletasks()
         req_w = max(240, self._root.winfo_reqwidth())
         req_h = max(48, self._root.winfo_reqheight())
         x, y = compute_overlay_position(self.monitor_rect, req_w, req_h, corner=self.corner)
         self._root.geometry(f"{req_w}x{req_h}+{x}+{y}")
 
+    def _start_progress_timer(self, canvas: tk.Canvas, fill_id: int, total_w: int) -> None:
+        self._cancel_progress_timer()
+        started_at = time.monotonic()
+        duration_s = float(max(1, self.seconds))
+
+        def _tick() -> None:
+            self._progress_after_id = None
+            if self._root is None or not canvas.winfo_exists():
+                return
+            elapsed = time.monotonic() - started_at
+            rem = max(0.0, duration_s - elapsed)
+            ratio = rem / duration_s
+            new_w = max(0, round(total_w * ratio))
+            try:
+                canvas.coords(fill_id, 0, 0, new_w, 3)
+                if self._countdown_lbl is not None and self._countdown_lbl.winfo_exists():
+                    self._countdown_lbl.configure(text=f"{max(1, int(rem + 0.999))}s")
+            except tk.TclError:
+                return
+            if rem > 0.05:
+                self._progress_after_id = self._root.after(200, _tick)
+
+        if self._root is not None:
+            self._progress_after_id = self._root.after(200, _tick)
+
     def _render_cards_mode(self, rows: list[OverlayRow]) -> None:
         assert self._root is not None and self._container is not None
         x, y, card_w, gap, total_w = compute_cards_overlay_geometry(self.monitor_rect, len(rows))
-        bar = tk.Frame(self._container, bg=self._BG)
-        bar.pack(fill="both", expand=True)
+        shell = tk.Frame(self._container, bg="#0F141E")
+        shell.pack(fill="both", expand=True)
+
+        meta = tk.Frame(shell, bg="#0F141E", padx=6, pady=3)
+        meta.pack(fill="x")
+        tk.Label(
+            meta,
+            text="TennoLens",
+            bg="#0F141E",
+            fg=self._BEST,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        ).pack(side="left")
+        tk.Label(
+            meta,
+            text=f" · {len(rows)}P",
+            bg="#0F141E",
+            fg=self._MUTED,
+            font=("Segoe UI", 8),
+            anchor="w",
+        ).pack(side="left")
+
+        self._countdown_lbl = tk.Label(
+            meta,
+            text=f"{self.seconds}s",
+            bg="#0F141E",
+            fg=self._BEST,
+            font=("Consolas", 8, "bold"),
+            anchor="e",
+        )
+        self._countdown_lbl.pack(side="right")
+
+        best_row = next((r for r in rows if r.kind == "best"), None)
+        if best_row is not None:
+            tk.Label(
+                meta,
+                text=f"Mejor: {best_row.name} ({best_row.price_text})",
+                bg="#0F141E",
+                fg=theme.GREEN,
+                font=("Segoe UI", 8, "bold"),
+                anchor="e",
+            ).pack(side="right", padx=(0, 8))
+
+        bar = tk.Frame(shell, bg="#0F141E")
+        bar.pack(fill="x")
 
         for idx, row in enumerate(rows):
             fg_name, fg_price, border_col = self._row_colors(row)
+            card_bg = self._CARD_BG
+            badge_bg = "#1D2738"
+            badge_fg = self._MUTED
+            badge_txt = row.badge_text or f"#{idx + 1}"
+            pad_b = 1
+
+            if row.kind == "best":
+                card_bg = "#1B2230"
+                badge_bg = self._BEST
+                badge_fg = "#111722"
+                badge_txt = row.badge_text or "★ MEJOR"
+                fg_price = theme.GREEN
+                pad_b = 2
+            elif row.kind == "uncertain":
+                card_bg = "#1B1D26"
+                badge_bg = "#3B2606"
+                badge_fg = self._UNCERTAIN
+                badge_txt = row.badge_text or "~ DUDOSO"
+            elif row.best_ducats:
+                border_col = self._DUCAT
+                card_bg = "#172131"
+                badge_bg = "#0F2A3E"
+                badge_fg = self._DUCAT
+                badge_txt = row.badge_text or row.ducats_text
+            elif row.kind == "muted":
+                border_col = "#222B3B"
+                card_bg = "#131924"
+
             outer = tk.Frame(
                 bar,
                 bg=border_col,
                 width=card_w,
-                padx=2 if row.highlight else 1,
-                pady=2 if row.highlight else 1,
+                padx=pad_b,
+                pady=pad_b,
             )
             outer.pack(side="left", fill="y", padx=(0, gap if idx < len(rows) - 1 else 0))
             outer.pack_propagate(False)
 
-            card = tk.Frame(outer, bg=self._CARD_BG, padx=8, pady=7)
+            card = tk.Frame(outer, bg=card_bg, padx=7, pady=5)
             card.pack(fill="both", expand=True)
+
+            hdr = tk.Frame(card, bg=card_bg)
+            hdr.pack(fill="x", pady=(0, 3))
+            tk.Label(
+                hdr,
+                text=badge_txt,
+                bg=badge_bg,
+                fg=badge_fg,
+                font=("Segoe UI", 7, "bold"),
+                padx=4,
+                pady=1,
+            ).pack(side="left")
+            if row.ducats_text:
+                tk.Label(
+                    hdr,
+                    text=row.ducats_text,
+                    bg=card_bg,
+                    fg=self._DUCAT,
+                    font=("Segoe UI", 9, "bold"),
+                    anchor="e",
+                ).pack(side="right")
 
             tk.Label(
                 card,
                 text=row.name,
-                bg=self._CARD_BG,
+                bg=card_bg,
                 fg=fg_name,
-                font=("Segoe UI", 10, "bold" if row.highlight else "normal"),
+                font=("Segoe UI", 9, "bold" if row.kind == "best" else "normal"),
                 wraplength=max(120, card_w - 20),
-                justify="center",
-            ).pack(fill="x", pady=(0, 6))
-
-            metrics = tk.Frame(card, bg=self._CARD_BG)
-            metrics.pack(fill="x", side="bottom")
-            tk.Label(
-                metrics,
-                text=row.price_text,
-                bg=self._CARD_BG,
-                fg=fg_price,
-                font=("Segoe UI", 11, "bold"),
+                justify="left",
                 anchor="w",
-            ).pack(side="left")
+            ).pack(fill="x", pady=(0, 5))
 
-            if row.ducats_text:
+            bot = tk.Frame(card, bg=card_bg)
+            bot.pack(fill="x", side="bottom")
+            tk.Label(
+                bot,
+                text=row.price_text,
+                bg=card_bg,
+                fg=fg_price,
+                font=("Segoe UI", 10, "bold"),
+                anchor="w",
+            ).pack(fill="x")
+
+            if row.sell_line or row.buy_line:
+                tk.Frame(bot, bg="#243045", height=1).pack(fill="x", pady=(3, 2))
+                vc = tk.Frame(bot, bg=card_bg)
+                vc.pack(fill="x")
                 tk.Label(
-                    metrics,
-                    text=row.ducats_text,
-                    bg=self._CARD_BG,
-                    fg=self._DUCAT,
-                    font=("Segoe UI", 10, "bold"),
+                    vc,
+                    text=f"V:{_compact_orders_brief(row.sell_line)}",
+                    bg=card_bg,
+                    fg=theme.GREEN if row.sell_line else self._MUTED,
+                    font=("Consolas", 8),
+                    anchor="w",
+                ).pack(side="left")
+                tk.Label(
+                    vc,
+                    text=f"C:{_compact_orders_brief(row.buy_line)}",
+                    bg=card_bg,
+                    fg=self._DUCAT if row.buy_line else self._MUTED,
+                    font=("Consolas", 8),
                     anchor="e",
                 ).pack(side="right")
 
+        prog = tk.Canvas(shell, width=total_w, height=3, bg=theme.SURFACE, highlightthickness=0)
+        prog.pack(fill="x", pady=(3, 0))
+        fill_id = prog.create_rectangle(0, 0, total_w, 3, fill=self._BEST, outline="")
+
         self._root.update_idletasks()
-        req_h = max(76, self._root.winfo_reqheight())
+        req_h = max(92, self._root.winfo_reqheight())
         self._root.geometry(f"{total_w}x{req_h}+{x}+{y}")
+        self._start_progress_timer(prog, fill_id, total_w)
 
     def _render_rows(self, rows: list[OverlayRow]) -> None:
         if self._root is None or self._container is None:
             return
 
+        self._cancel_progress_timer()
+        self._countdown_lbl = None
         for child in self._container.winfo_children():
             child.destroy()
 
@@ -534,7 +749,9 @@ class PriceOverlay:
         self._root = None
         if root is None:
             return
-        for after_id in (self._poll_after_id, self._hide_after_id):
+        self._cancel_progress_timer()
+        self._countdown_lbl = None
+        for after_id in (self._poll_after_id, self._hide_after_id, self._progress_after_id):
             if after_id is not None:
                 try:
                     root.after_cancel(after_id)
@@ -542,6 +759,7 @@ class PriceOverlay:
                     pass
         self._poll_after_id = None
         self._hide_after_id = None
+        self._progress_after_id = None
         try:
             root.destroy()
         except tk.TclError:

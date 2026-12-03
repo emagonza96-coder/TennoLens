@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import tkinter as tk
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw
 
@@ -75,3 +77,97 @@ def apply_window_icon(win: tk.Wm, icon_path: Path | None) -> None:
             win.iconbitmap(str(icon_path))
         except tk.TclError:
             pass
+
+
+class SlimScrollbar(tk.Canvas):
+    """Barra de desplazamiento minimalista oscura/dorada compartida en ventanas y HUD."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        orient: str = "vertical",
+        command: Callable[..., Any] | None = None,
+        thickness: int = 6,
+    ) -> None:
+        self._orient = orient
+        self._command = command
+        self._first = 0.0
+        self._last = 1.0
+        self._dragging = False
+        self._hover = False
+        kw: dict[str, Any] = {
+            "bg": SURFACE,
+            "highlightthickness": 0,
+            "bd": 0,
+            "cursor": "hand2",
+        }
+        if orient == "vertical":
+            kw["width"] = thickness
+        else:
+            kw["height"] = thickness
+        super().__init__(parent, **kw)
+        self.bind("<Configure>", lambda _e: self._redraw())
+        self.bind("<Button-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_drag)
+        self.bind("<ButtonRelease-1>", lambda _e: setattr(self, "_dragging", False))
+        self.bind("<Enter>", lambda _e: (setattr(self, "_hover", True), self._redraw()))
+        self.bind("<Leave>", lambda _e: (setattr(self, "_hover", False), self._redraw()))
+
+    def set(self, first: Any, last: Any) -> None:
+        self._first = max(0.0, min(1.0, float(first)))
+        self._last = max(self._first, min(1.0, float(last)))
+        self._redraw()
+
+    def _redraw(self) -> None:
+        self.delete("all")
+        w = max(1, self.winfo_width())
+        h = max(1, self.winfo_height())
+        if self._first <= 0.001 and self._last >= 0.999:
+            return
+        thumb_col = GOLD if (self._hover or self._dragging) else "#4B5568"
+        if self._orient == "vertical":
+            y0 = round(self._first * h)
+            y1 = max(y0 + 16, round(self._last * h))
+            if y1 > h:
+                y1 = h
+                y0 = max(0, h - 16)
+            self.create_rectangle(1, y0, max(2, w - 1), y1, fill=thumb_col, outline="")
+        else:
+            x0 = round(self._first * w)
+            x1 = max(x0 + 18, round(self._last * w))
+            if x1 > w:
+                x1 = w
+                x0 = max(0, w - 18)
+            self.create_rectangle(x0, 1, x1, max(2, h - 1), fill=thumb_col, outline="")
+
+    def _jump_to(self, frac: float) -> None:
+        if self._command is None:
+            return
+        span = self._last - self._first
+        target = max(0.0, min(1.0 - span, frac - span / 2.0))
+        self._command("moveto", target)
+
+    def _on_press(self, event: tk.Event[Any]) -> None:
+        self._dragging = True
+        span_px = max(1, self.winfo_height() if self._orient == "vertical" else self.winfo_width())
+        pos = event.y if self._orient == "vertical" else event.x
+        self._jump_to(pos / span_px)
+
+    def _on_drag(self, event: tk.Event[Any]) -> None:
+        if not self._dragging:
+            return
+        span_px = max(1, self.winfo_height() if self._orient == "vertical" else self.winfo_width())
+        pos = event.y if self._orient == "vertical" else event.x
+        self._jump_to(pos / span_px)
+
+
+def bind_mousewheel_recursive(widget: tk.Misc, canvas: tk.Canvas) -> None:
+    """Enlaza desplazamiento vertical con rueda del ratón en un widget y sus hijos."""
+
+    def _on_wheel(event: tk.Event[Any]) -> None:
+        if event.delta:
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+    widget.bind("<MouseWheel>", _on_wheel, add="+")
+    for child in widget.winfo_children():
+        bind_mousewheel_recursive(child, canvas)

@@ -32,10 +32,12 @@ def test_win_tray_icon_lifecycle_and_labels() -> None:
         search_label="F9",
     )
     assert "Auto ON" in tray._tooltip_text()
-    tray.update_labels("F11", "F8")
+    assert "F10 / F9 / F7" in tray._tooltip_text()
+    tray.update_labels("F11", "F8", "F6")
     assert tray.scan_label == "F11"
     assert tray.search_label == "F8"
-    assert "F11 / F8" in tray._tooltip_text()
+    assert tray.builds_label == "F6"
+    assert "F11 / F8 / F6" in tray._tooltip_text()
     tray.start()
     tray.stop()
 

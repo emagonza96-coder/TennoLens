@@ -147,7 +147,11 @@ class MarketClient:
         payload = self._get_json(API_V2_TOP_ORDERS_URL.format(url_name=slug))
         data = payload.get("data")
         if isinstance(data, dict):
-            orders = list(data.get("sell") or [])
+            orders: list[dict[str, Any]] = []
+            for order_type in ("sell", "buy"):
+                for entry in data.get(order_type) or []:
+                    if isinstance(entry, dict):
+                        orders.append({"type": order_type, **entry} if "type" not in entry else entry)
         elif isinstance(data, list):
             orders = list(data)
         else:

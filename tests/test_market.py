@@ -10,9 +10,11 @@ import requests
 
 from relicscanner.market.client import MarketClient, RateLimiter
 from relicscanner.market.prices import (
+    MarketOrderBrief,
     PriceLookupService,
     extract_min_ingame_sell,
     extract_realistic_trade_price,
+    extract_recent_orders,
     summarize_ingame_prices,
 )
 from relicscanner.matching.catalog import CatalogItem
@@ -261,3 +263,71 @@ def test_price_lookup_service_statuses_and_deduplication() -> None:
     assert sum("zylok_prime_barrel" in u for u in urls) == 3
     assert sum("rare_part" in u for u in urls) == 1
     assert sum("down_part" in u for u in urls) == 3
+
+
+def test_fetch_orders_and_extract_recent_sell_and_buy_orders() -> None:
+    session = _FakeSession(
+        [
+            _FakeResponse(
+                200,
+                {
+                    "data": {
+                        "sell": [
+                            {
+                                "platinum": 19,
+                                "quantity": 1,
+                                "visible": True,
+                                "user": {"status": "ingame", "ingameName": "OldSeller", "lastSeen": "2026-12-01T08:00:00Z"},
+                            },
+                            {
+                                "platinum": 21,
+                                "quantity": 2,
+                                "visible": True,
+                                "user": {"status": "ingame", "ingameName": "NewSeller", "lastSeen": "2026-12-01T12:00:00Z"},
+                            },
+                            {
+                                "platinum": 15,
+                                "quantity": 1,
+                                "visible": True,
+                                "user": {"status": "online", "ingameName": "OfflineInMenu", "lastSeen": "2026-12-01T13:00:00Z"},
+                            },
+                        ],
+                        "buy": [
+                            {
+                                "platinum": 16,
+                                "quantity": 4,
+                                "visible": True,
+                                "user": {"status": "ingame", "ingameName": "TopBuyer", "lastSeen": "2026-12-01T11:30:00Z"},
+                            }
+                        ],
+                    }
+                },
+            ),
+            _FakeResponse(200, {"payload": {"statistics_closed": {"48hours": [{"volume": 5, "wa_price": 20.0}], "90days": []}}}),
+            _FakeResponse(200, {"data": {"slug": "glaive_prime_blade", "ducats": 45}}),
+        ]
+    )
+    client = MarketClient(min_interval_s=0.0, session=session, sleep_fn=lambda _: None)
+    raw = client.fetch_orders("glaive_prime_blade")
+    assert [o.get("type") for o in raw] == ["sell", "sell", "sell", "buy"]
+
+    sells = extract_recent_orders(raw, "sell", limit=3)
+    buys = extract_recent_orders(raw, "buy", limit=3)
+    assert [(o.platinum, o.user_name) for o in sells] == [(21, "NewSeller"), (19, "OldSeller")]
+    assert [(o.platinum, o.quantity, o.user_name) for o in buys] == [(16, 4, "TopBuyer")]
+
+    session2 = _FakeSession(
+        [
+            _FakeResponse(200, {"data": {"sell": raw[:3], "buy": raw[3:]}}),
+            _FakeResponse(200, {"payload": {"statistics_closed": {"48hours": [{"volume": 5, "wa_price": 20.0}], "90days": []}}}),
+            _FakeResponse(200, {"data": {"slug": "glaive_prime_blade", "ducats": 45}}),
+        ]
+    )
+    service = PriceLookupService(MarketClient(min_interval_s=0.0, session=session2, sleep_fn=lambda _: None), max_workers=1)
+    item = CatalogItem("glaive_prime_blade", "Glaive Prime Blade", "Hoja De Glaive Prime")
+    results = service.lookup_matches([MatchResult("glaive", "glaive", item, 1.0, "accepted", "es")])
+    assert len(results) == 1
+    pr = results[0]
+    assert pr.ducats == 45
+    assert pr.format_orders_summary("sell") == "21pl · 19pl"
+    assert pr.format_orders_summary("buy", include_user=True) == "16pl (@TopBuyer x4)"

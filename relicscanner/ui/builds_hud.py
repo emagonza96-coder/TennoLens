@@ -30,90 +30,9 @@ from relicscanner.builds.upgrade_ocr import UpgradeScanResult
 from relicscanner.ui import theme
 from relicscanner.ui.builds_view import format_slot_short_name
 from relicscanner.ui.overlay import PriceOverlay, apply_overlay_window_styles
+from relicscanner.ui.theme import SlimScrollbar
 
 CHROMA_KEY = "#010203"
-
-
-class SlimScrollbar(tk.Canvas):
-    """Barra de desplazamiento minimalista oscura/dorada acorde al overlay."""
-
-    def __init__(
-        self,
-        parent: tk.Misc,
-        orient: str = "vertical",
-        command: Callable[..., Any] | None = None,
-        thickness: int = 6,
-    ) -> None:
-        self._orient = orient
-        self._command = command
-        self._first = 0.0
-        self._last = 1.0
-        self._dragging = False
-        self._hover = False
-        kw: dict[str, Any] = {
-            "bg": theme.SURFACE,
-            "highlightthickness": 0,
-            "bd": 0,
-            "cursor": "hand2",
-        }
-        if orient == "vertical":
-            kw["width"] = thickness
-        else:
-            kw["height"] = thickness
-        super().__init__(parent, **kw)
-        self.bind("<Configure>", lambda _e: self._redraw())
-        self.bind("<Button-1>", self._on_press)
-        self.bind("<B1-Motion>", self._on_drag)
-        self.bind("<ButtonRelease-1>", lambda _e: setattr(self, "_dragging", False))
-        self.bind("<Enter>", lambda _e: (setattr(self, "_hover", True), self._redraw()))
-        self.bind("<Leave>", lambda _e: (setattr(self, "_hover", False), self._redraw()))
-
-    def set(self, first: Any, last: Any) -> None:
-        self._first = max(0.0, min(1.0, float(first)))
-        self._last = max(self._first, min(1.0, float(last)))
-        self._redraw()
-
-    def _redraw(self) -> None:
-        self.delete("all")
-        w = max(1, self.winfo_width())
-        h = max(1, self.winfo_height())
-        if self._first <= 0.001 and self._last >= 0.999:
-            return
-        thumb_col = theme.GOLD if (self._hover or self._dragging) else "#4B5568"
-        if self._orient == "vertical":
-            y0 = round(self._first * h)
-            y1 = max(y0 + 16, round(self._last * h))
-            if y1 > h:
-                y1 = h
-                y0 = max(0, h - 16)
-            self.create_rectangle(1, y0, max(2, w - 1), y1, fill=thumb_col, outline="")
-        else:
-            x0 = round(self._first * w)
-            x1 = max(x0 + 18, round(self._last * w))
-            if x1 > w:
-                x1 = w
-                x0 = max(0, w - 18)
-            self.create_rectangle(x0, 1, x1, max(2, h - 1), fill=thumb_col, outline="")
-
-    def _jump_to(self, frac: float) -> None:
-        if self._command is None:
-            return
-        span = self._last - self._first
-        target = max(0.0, min(1.0 - span, frac - span / 2.0))
-        self._command("moveto", target)
-
-    def _on_press(self, event: tk.Event[Any]) -> None:
-        self._dragging = True
-        span_px = max(1, self.winfo_height() if self._orient == "vertical" else self.winfo_width())
-        pos = event.y if self._orient == "vertical" else event.x
-        self._jump_to(pos / span_px)
-
-    def _on_drag(self, event: tk.Event[Any]) -> None:
-        if not self._dragging:
-            return
-        span_px = max(1, self.winfo_height() if self._orient == "vertical" else self.winfo_width())
-        pos = event.y if self._orient == "vertical" else event.x
-        self._jump_to(pos / span_px)
 
 
 def resolve_slot_layout_kind(item_category: str, slots: dict[str, Any]) -> str:
@@ -203,6 +122,7 @@ class BuildsHudOverlay:
         self._panel_win: tk.Toplevel | None = None
         self._panel_body: tk.Frame | None = None
         self._status_lbl: tk.Label | None = None
+        self._lang_btn: tk.Button | None = None
         self._slots_win: tk.Toplevel | None = None
         self._search_entry: tk.Entry | None = None
 
@@ -236,7 +156,11 @@ class BuildsHudOverlay:
         self._scan_hotkey_label = hotkey_label or "—"
 
     def trigger_scan(self) -> None:
-        """Llamable desde el hilo del atajo global."""
+        """Llamable desde el hilo del atajo global (alterna abrir+escanear / cerrar)."""
+        self._queue.put(("toggle_or_scan", None))
+
+    def rescan(self) -> None:
+        """Fuerza re-escaneo de la pantalla de Mejoras sin cerrar el HUD."""
         self._queue.put(("open_and_scan", None))
 
     def _notify_active(self, active: bool) -> None:
@@ -257,6 +181,7 @@ class BuildsHudOverlay:
                     pass
         self._panel_body = None
         self._status_lbl = None
+        self._lang_btn = None
         self._search_entry = None
         self._notify_active(False)
 
@@ -313,6 +238,31 @@ class BuildsHudOverlay:
             pady=0,
             cursor="hand2",
         ).pack(side="right")
+        tk.Button(
+            hdr,
+            text="↻",
+            command=self.rescan,
+            bg=theme.SURFACE_ALT,
+            fg=theme.TEXT,
+            relief="flat",
+            font=("Segoe UI", 9, "bold"),
+            padx=5,
+            pady=0,
+            cursor="hand2",
+        ).pack(side="right", padx=(0, 3))
+        self._lang_btn = tk.Button(
+            hdr,
+            text=self.language.upper(),
+            command=self._toggle_language,
+            bg=theme.SURFACE_ALT,
+            fg=theme.GOLD,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=1,
+            cursor="hand2",
+        )
+        self._lang_btn.pack(side="right", padx=(0, 3))
 
         body = tk.Frame(outer, bg=theme.BG)
         body.pack(fill="both", expand=True)
@@ -843,18 +793,6 @@ class BuildsHudOverlay:
         ).pack(side="left", padx=(0, 4))
         tk.Button(
             ctrl,
-            text=f"Mods: {self.language.upper()}",
-            command=self._toggle_language,
-            bg=theme.SURFACE_ALT,
-            fg=theme.GOLD,
-            relief="flat",
-            font=("Segoe UI", 8, "bold"),
-            padx=7,
-            pady=2,
-            cursor="hand2",
-        ).pack(side="left", padx=(0, 4))
-        tk.Button(
-            ctrl,
             text="Arsenyx ↗",
             command=lambda url=s.web_url: webbrowser.open(url),
             bg=theme.SURFACE_ALT,
@@ -1148,8 +1086,15 @@ class BuildsHudOverlay:
 
     def _toggle_language(self) -> None:
         self.language = "en" if self.language == "es" else "es"
+        if self._lang_btn is not None:
+            try:
+                self._lang_btn.configure(text=self.language.upper())
+            except tk.TclError:
+                pass
         if self.current_detail is not None:
             self.show_build_detail(self.current_detail)
+        elif self.current_match is not None:
+            self._render_top_list(self.current_match, self.current_builds, [], "")
 
     def _copy_mod_name(self, name: str) -> None:
         if self._panel_win is None:
@@ -1179,7 +1124,19 @@ class BuildsHudOverlay:
         try:
             while True:
                 kind, payload = self._queue.get_nowait()
-                if kind == "open_and_scan":
+                if kind == "toggle_or_scan":
+                    is_open = False
+                    if self._panel_win is not None:
+                        try:
+                            is_open = bool(self._panel_win.winfo_exists())
+                        except tk.TclError:
+                            is_open = False
+                    if is_open:
+                        self.close()
+                    else:
+                        self._set_loading("Leyendo Mejoras...")
+                        threading.Thread(target=self._run_scan_worker, daemon=True).start()
+                elif kind == "open_and_scan":
                     self._set_loading("Leyendo Mejoras...")
                     threading.Thread(target=self._run_scan_worker, daemon=True).start()
                 elif kind == "scan_done":

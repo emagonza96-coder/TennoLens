@@ -32,7 +32,16 @@ def format_console_slot(slot: SlotScanResult, price_mode: str = "realistic") -> 
         else:
             price_str = f" [{m.url_name}]"
         label = f"{m.display_name}{q_mark}{price_str}"
-    return f"  [{slot.slot_index + 1}] {label} (score={m.score:.2f})"
+    base_line = f"  [{slot.slot_index + 1}] {label} (score={m.score:.2f})"
+    if p is not None and (p.sell_orders or p.buy_orders):
+        s_txt = p.format_orders_summary("sell", include_user=True)
+        b_txt = p.format_orders_summary("buy", include_user=True)
+        return (
+            f"{base_line}\n"
+            f"      Vendedores (act.):   {s_txt}\n"
+            f"      Compradores (act.):  {b_txt}"
+        )
+    return base_line
 
 
 def complete_price_query(
