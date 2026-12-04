@@ -108,7 +108,12 @@ class SettingsForm(tk.Frame):
         self._build_widgets()
         self.load_from_config(cfg)
 
+    def cancel_active_hotkey_capture(self) -> None:
+        if self._active_hk_cancel is not None:
+            self._active_hk_cancel()
+
     def load_from_config(self, cfg: AppConfig) -> None:
+        self.cancel_active_hotkey_capture()
         self._cfg = cfg
         mon_idx = max(0, min(len(self._mon_options) - 1, cfg.monitor - 1))
         self._mon_var.set(self._mon_options[mon_idx])
@@ -426,6 +431,7 @@ def open_settings_dialog(
     win.configure(bg=theme.BG)
     win.transient(parent)
     theme.apply_window_icon(win, icon_path)
+    theme.apply_dark_titlebar(win)
 
     form = SettingsForm(
         win,

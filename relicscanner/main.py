@@ -239,7 +239,16 @@ def _run_desktop_app(session: ScannerSession, ocr_name: str) -> int:
             )
         bp = app_box[0].builds_popup if app_box[0] is not None else None
         if bp is not None:
-            bp.update_settings(monitor_rect=new_mon, hotkey_label=new_cfg.builds_hotkey or "—")
+            bp.update_settings(
+                monitor_rect=new_mon,
+                hotkey_label=new_cfg.builds_hotkey or "—",
+                language=new_cfg.builds_language,
+            )
+        if app_box[0] is not None and app_box[0]._builds_panel is not None:
+            bpanel = app_box[0]._builds_panel
+            if new_cfg.builds_language in {"es", "en"} and bpanel.language != new_cfg.builds_language:
+                bpanel.language = new_cfg.builds_language
+                bpanel._lang_btn_var.set(f"Mods: {bpanel.language.upper()}")
         if tray_box[0] is not None:
             tray_box[0].update_labels(
                 new_cfg.hotkey,

@@ -2,14 +2,14 @@
 [Setup]
 AppId={{A7C4E912-8B31-4D5A-9E20-6F1A4B8C3D90}
 AppName=TennoLens (Beta)
-AppVersion=0.4.1-beta
+AppVersion=0.4.2-beta
 AppPublisher=emagonza96-coder
 AppPublisherURL=https://github.com/emagonza96-coder/TennoLens
 AppSupportURL=https://github.com/emagonza96-coder/TennoLens/issues
 AppUpdatesURL=https://github.com/emagonza96-coder/TennoLens/releases
 VersionInfoCompany=emagonza96-coder
 VersionInfoProductName=TennoLens
-VersionInfoVersion=0.4.1.0
+VersionInfoVersion=0.4.2.0
 DefaultDirName={autopf}\TennoLens
 DefaultGroupName=TennoLens
 OutputDir=..\dist
@@ -18,8 +18,9 @@ SetupIconFile=..\assets\relicscanner.ico
 Uninstallable=yes
 UninstallDisplayName=TennoLens (Beta)
 UninstallDisplayIcon={app}\TennoLens.exe
-CloseApplications=yes
+CloseApplications=force
 CloseApplicationsFilter=*.exe
+RestartApplications=yes
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

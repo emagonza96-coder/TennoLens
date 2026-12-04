@@ -112,6 +112,7 @@ def test_download_installer_verifies_size_and_builds_silent_cmd(tmp_path: Path) 
         str(dest),
         "/SILENT",
         "/CLOSEAPPLICATIONS",
+        "/FORCECLOSEAPPLICATIONS",
         "/RESTARTAPPLICATIONS",
     ]
 

@@ -200,6 +200,7 @@ def build_installer_command(installer_path: Path) -> list[str]:
         str(installer_path),
         "/SILENT",
         "/CLOSEAPPLICATIONS",
+        "/FORCECLOSEAPPLICATIONS",
         "/RESTARTAPPLICATIONS",
     ]
 

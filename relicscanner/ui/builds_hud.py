@@ -115,6 +115,7 @@ class BuildsHudOverlay:
         self._scan_hotkey_label = scan_hotkey_label
         self._on_active_change = on_active_change
         self._active_notified = False
+        self._generation = 0
 
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._poll_id: str | None = None
@@ -151,9 +152,16 @@ class BuildsHudOverlay:
             self._poll_id = None
         self.close()
 
-    def update_settings(self, monitor_rect: dict[str, int], hotkey_label: str) -> None:
+    def update_settings(self, monitor_rect: dict[str, int], hotkey_label: str, language: str | None = None) -> None:
         self.monitor_rect = dict(monitor_rect)
         self._scan_hotkey_label = hotkey_label or "—"
+        if language in {"es", "en"}:
+            self.language = language
+            if self._lang_btn is not None:
+                try:
+                    self._lang_btn.configure(text=self.language.upper())
+                except tk.TclError:
+                    pass
 
     def trigger_scan(self) -> None:
         """Llamable desde el hilo del atajo global (alterna abrir+escanear / cerrar)."""
@@ -171,6 +179,7 @@ class BuildsHudOverlay:
             self._on_active_change(active)
 
     def close(self) -> None:
+        self._generation += 1
         for attr in ("_slots_win", "_panel_win"):
             win = getattr(self, attr)
             setattr(self, attr, None)
@@ -718,9 +727,13 @@ class BuildsHudOverlay:
         self._reposition_panel()
 
     def _pick_by_index(self, idx: int) -> None:
-        if self.current_detail is not None:
+        if self.current_detail is not None or self._panel_win is None:
             return
-        if self._panel_win is not None and isinstance(self._panel_win.focus_get(), tk.Entry):
+        try:
+            focused = self._panel_win.focus_get()
+        except tk.TclError:
+            focused = None
+        if isinstance(focused, tk.Entry):
             return
         if 0 <= idx < min(5, len(self.current_builds)):
             self._open_detail_async(self.current_builds[idx].slug)
@@ -728,6 +741,8 @@ class BuildsHudOverlay:
     def _run_lookup_async(self, query_or_unique: str, preserve_context: bool = False) -> None:
         if not preserve_context:
             self.slot_polarities = {}
+        self._generation += 1
+        gen = self._generation
         prev_kind = (
             resolve_slot_layout_kind(self.current_match.item.category, {})
             if self.current_match is not None and self.current_match.item is not None
@@ -745,27 +760,32 @@ class BuildsHudOverlay:
                     else None
                 )
                 keep_pol = preserve_context and (prev_kind is None or new_kind == prev_kind)
-                self._queue.put(("lookup_done", (match, builds, sugg, variants, keep_pol)))
+                self._queue.put(("lookup_done", (gen, match, builds, sugg, variants, keep_pol)))
             except Exception as exc:
-                self._queue.put(("scan_err", str(exc)))
+                self._queue.put(("scan_err", (gen, str(exc))))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _open_detail_async(self, slug: str) -> None:
+        self._generation += 1
+        gen = self._generation
         self._set_loading("Acomodando mods por polaridad...")
 
         def worker() -> None:
             try:
                 detail = self._load_detail_fn(slug)
-                self._queue.put(("detail_done", detail))
+                self._queue.put(("detail_done", (gen, detail)))
             except Exception as exc:
-                self._queue.put(("scan_err", str(exc)))
+                self._queue.put(("scan_err", (gen, str(exc))))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def show_build_detail(self, detail: BuildDetail) -> None:
         """Acomoda mods por polaridad detectada, muestra alertas negativas y proyecta sobre ranuras."""
         self.current_detail = detail
+        if not detail.variants:
+            self._show_error("Esta build no incluye variantes de mods disponibles.")
+            return
         if self.current_variant_idx >= len(detail.variants):
             self.current_variant_idx = 0
         variant = detail.variants[self.current_variant_idx]
@@ -1111,13 +1131,13 @@ class BuildsHudOverlay:
                 else None,
             )
 
-    def _run_scan_worker(self) -> None:
+    def _run_scan_worker(self, gen: int) -> None:
         try:
             scan, builds, sugg = self._scan_upgrade_fn()
             variants = self._resolve_variants(scan.match.item)
-            self._queue.put(("scan_done", (scan, builds, sugg, variants)))
+            self._queue.put(("scan_done", (gen, scan, builds, sugg, variants)))
         except Exception as exc:
-            self._queue.put(("scan_err", str(exc)))
+            self._queue.put(("scan_err", (gen, str(exc))))
 
     def _poll_queue(self) -> None:
         self._poll_id = None
@@ -1134,27 +1154,37 @@ class BuildsHudOverlay:
                     if is_open:
                         self.close()
                     else:
+                        self._generation += 1
+                        gen = self._generation
                         self._set_loading("Leyendo Mejoras...")
-                        threading.Thread(target=self._run_scan_worker, daemon=True).start()
+                        threading.Thread(target=self._run_scan_worker, args=(gen,), daemon=True).start()
                 elif kind == "open_and_scan":
+                    self._generation += 1
+                    gen = self._generation
                     self._set_loading("Leyendo Mejoras...")
-                    threading.Thread(target=self._run_scan_worker, daemon=True).start()
+                    threading.Thread(target=self._run_scan_worker, args=(gen,), daemon=True).start()
                 elif kind == "scan_done":
-                    scan, builds, sugg, variants = payload
-                    self.apply_scan_result(scan, builds, sugg, variants=variants)
+                    gen, scan, builds, sugg, variants = payload
+                    if gen == self._generation:
+                        self.apply_scan_result(scan, builds, sugg, variants=variants)
                 elif kind == "lookup_done":
-                    match, builds, sugg, variants, keep_pol = payload
-                    if not keep_pol:
-                        self.slot_polarities = {}
-                    self.current_match = match
-                    self.current_builds = list(builds)
-                    self.current_variants = list(variants)
-                    self.current_detail = None
-                    self._render_top_list(match, builds, sugg, match.raw_text)
+                    gen, match, builds, sugg, variants, keep_pol = payload
+                    if gen == self._generation:
+                        if not keep_pol:
+                            self.slot_polarities = {}
+                        self.current_match = match
+                        self.current_builds = list(builds)
+                        self.current_variants = list(variants)
+                        self.current_detail = None
+                        self._render_top_list(match, builds, sugg, match.raw_text)
                 elif kind == "detail_done":
-                    self.show_build_detail(payload)
+                    gen, detail = payload
+                    if gen == self._generation:
+                        self.show_build_detail(detail)
                 elif kind == "scan_err":
-                    self._show_error(str(payload))
+                    gen, err_msg = payload
+                    if gen == self._generation:
+                        self._show_error(str(err_msg))
         except queue.Empty:
             pass
         self._poll_id = self._master.after(60, self._poll_queue)

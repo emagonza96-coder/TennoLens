@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import sys
 import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
@@ -77,6 +79,34 @@ def apply_window_icon(win: tk.Wm, icon_path: Path | None) -> None:
             win.iconbitmap(str(icon_path))
         except tk.TclError:
             pass
+
+
+def _hex_to_colorref(hex_color: str) -> int:
+    raw = hex_color.lstrip("#")
+    r, g, b = int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
+def apply_dark_titlebar(win: tk.Misc) -> None:
+    """Aplica barra de título oscura nativa en Windows 10/11 acorde a theme.SURFACE."""
+    if sys.platform != "win32":
+        return
+    try:
+        win.update_idletasks()
+        wid = win.winfo_id()
+        hwnd = int(ctypes.windll.user32.GetParent(wid) or wid)
+        dwm_set = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        dwm_set.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+        dwm_set.restype = ctypes.c_long
+
+        dark = ctypes.c_int(1)
+        dwm_set(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+
+        for attr, hex_col in ((34, BORDER), (35, SURFACE), (36, TEXT)):
+            cref = ctypes.c_uint(_hex_to_colorref(hex_col))
+            dwm_set(hwnd, attr, ctypes.byref(cref), ctypes.sizeof(cref))
+    except Exception:
+        pass
 
 
 class SlimScrollbar(tk.Canvas):
@@ -162,12 +192,14 @@ class SlimScrollbar(tk.Canvas):
 
 
 def bind_mousewheel_recursive(widget: tk.Misc, canvas: tk.Canvas) -> None:
-    """Enlaza desplazamiento vertical con rueda del ratón en un widget y sus hijos."""
+    """Enlaza desplazamiento vertical con rueda del ratón en un widget y sus hijos una sola vez."""
 
     def _on_wheel(event: tk.Event[Any]) -> None:
         if event.delta:
             canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
-    widget.bind("<MouseWheel>", _on_wheel, add="+")
+    if not getattr(widget, "_tl_mousewheel_bound", False):
+        widget.bind("<MouseWheel>", _on_wheel, add="+")
+        setattr(widget, "_tl_mousewheel_bound", True)
     for child in widget.winfo_children():
         bind_mousewheel_recursive(child, canvas)

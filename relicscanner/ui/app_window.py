@@ -95,6 +95,7 @@ class RelicScannerApp:
         self._poll_id: str | None = None
         self._available_release: ReleaseInfo | None = None
         self._update_busy = False
+        self._pending_installer: Path | None = None
         self._search_suggestions: list[str] = []
         self._last_slots: list[SlotScanResult] = []
         self._placeholder_active = True
@@ -107,6 +108,7 @@ class RelicScannerApp:
         self.root.minsize(680, 580)
         self.root.configure(bg=theme.BG)
         theme.apply_window_icon(self.root, icon_path)
+        theme.apply_dark_titlebar(self.root)
 
         self._status_var = tk.StringVar()
         self._meta_var = tk.StringVar()
@@ -125,16 +127,26 @@ class RelicScannerApp:
             style.theme_use("clam")
         except tk.TclError:
             pass
+        self.root.option_add("*TCombobox*Listbox*Background", theme.SURFACE)
+        self.root.option_add("*TCombobox*Listbox*Foreground", theme.TEXT)
+        self.root.option_add("*TCombobox*Listbox*selectBackground", theme.SURFACE_ACTIVE)
+        self.root.option_add("*TCombobox*Listbox*selectForeground", theme.GOLD)
         style.configure(
             "TCombobox",
             fieldbackground=theme.SURFACE_ALT,
             background=theme.SURFACE_ALT,
             foreground=theme.TEXT,
             arrowcolor=theme.GOLD,
+            bordercolor=theme.BORDER,
+            darkcolor=theme.SURFACE_ALT,
+            lightcolor=theme.SURFACE_ALT,
+            padding=4,
         )
         style.map(
             "TCombobox",
             fieldbackground=[("readonly", theme.SURFACE_ALT)],
+            foreground=[("readonly", theme.TEXT)],
+            bordercolor=[("focus", theme.GOLD), ("readonly", theme.BORDER)],
             selectbackground=[("readonly", theme.SURFACE_ACTIVE)],
             selectforeground=[("readonly", theme.TEXT)],
         )
@@ -159,10 +171,12 @@ class RelicScannerApp:
         ).pack(side="left", padx=(8, 0))
         self._check_upd_btn = tk.Button(
             title_row,
-            text="↻ Buscar act.",
+            text="Buscar act.",
             command=lambda: self._check_updates_async(manual=True),
             bg=theme.SURFACE_ALT,
-            fg=theme.GOLD,
+            fg=theme.MUTED,
+            activebackground=theme.SURFACE_ACTIVE,
+            activeforeground=theme.GOLD,
             relief="flat",
             font=("Segoe UI", 8, "bold"),
             padx=8,
@@ -342,8 +356,9 @@ class RelicScannerApp:
         ).pack(side="right")
 
     def _build_panel_tab(self, parent: tk.Frame) -> None:
-        actions = tk.Frame(parent, bg=theme.BG, padx=16, pady=10)
+        actions = tk.Frame(parent, bg=theme.SURFACE, padx=16, pady=9)
         actions.pack(fill="x")
+        tk.Frame(parent, bg=theme.BORDER, height=1).pack(fill="x", pady=(0, 8))
 
         self._scan_btn = tk.Button(
             actions,
@@ -355,7 +370,7 @@ class RelicScannerApp:
             relief="flat",
             font=("Segoe UI", 9, "bold"),
             padx=12,
-            pady=6,
+            pady=5,
             cursor="hand2",
         )
         self._scan_btn.pack(side="left", padx=(0, 6))
@@ -366,10 +381,11 @@ class RelicScannerApp:
             command=self._trigger_overlay_search,
             bg=theme.SURFACE_ALT,
             fg=theme.TEXT,
+            activebackground=theme.SURFACE_ACTIVE,
             relief="flat",
             font=("Segoe UI", 9),
             padx=10,
-            pady=6,
+            pady=5,
             cursor="hand2",
         )
         self._popup_btn.pack(side="left", padx=(0, 6))
@@ -380,17 +396,18 @@ class RelicScannerApp:
             command=self._trigger_test_overlay,
             bg=theme.SURFACE_ALT,
             fg=theme.GOLD,
+            activebackground=theme.SURFACE_ACTIVE,
             relief="flat",
             font=("Segoe UI", 9),
             padx=10,
-            pady=6,
+            pady=5,
             cursor="hand2",
         ).pack(side="left", padx=(0, 12))
 
-        theme_wrap = tk.Frame(actions, bg=theme.BG)
+        theme_wrap = tk.Frame(actions, bg=theme.SURFACE)
         theme_wrap.pack(side="right")
         tk.Label(
-            theme_wrap, text="Tema UI:", bg=theme.BG, fg=theme.MUTED, font=("Segoe UI", 8, "bold")
+            theme_wrap, text="Tema UI:", bg=theme.SURFACE, fg=theme.MUTED, font=("Segoe UI", 8, "bold")
         ).pack(side="left", padx=(0, 6))
         theme_labels = [WARFRAME_UI_THEMES[k][0] for k in WARFRAME_UI_THEMES]
         theme_combo = ttk.Combobox(
@@ -532,6 +549,8 @@ class RelicScannerApp:
         self._log_text.tag_configure("muted", foreground=theme.MUTED)
 
     def _switch_tab(self, tab_id: str) -> None:
+        if self._active_tab == "settings" and tab_id != "settings":
+            self._settings_form.cancel_active_hotkey_capture()
         self._active_tab = tab_id
         self._panel_page.pack_forget()
         self._builds_page.pack_forget()
@@ -599,6 +618,11 @@ class RelicScannerApp:
         self._scan_btn.configure(text=f"Escanear ({self.cfg.hotkey})")
         self._popup_btn.configure(text=f"Buscador ({search_lbl})")
         self._foot_lbl.configure(text=self._ready_footer_text())
+        if self.has_tray:
+            if self._tray_btn.winfo_manager():
+                self._tray_btn.pack_forget()
+        elif not self._tray_btn.winfo_manager():
+            self._tray_btn.pack(side="right", padx=(6, 0))
 
     def _on_inline_theme_selected(self, _event: tk.Event[Any]) -> None:
         label = self._theme_combo_var.get()
@@ -649,6 +673,7 @@ class RelicScannerApp:
             self._sugg_list.pack_forget()
             return
         self._search_suggestions = self._suggest_fn(query)[:5]
+        self._sugg_list.selection_clear(0, tk.END)
         self._sugg_list.delete(0, tk.END)
         if not self._search_suggestions:
             self._sugg_list.pack_forget()
@@ -698,7 +723,7 @@ class RelicScannerApp:
     def _on_search_submit(self, _event: tk.Event[Any] | None = None) -> None:
         if self._placeholder_active:
             return
-        sel = self._sugg_list.curselection()
+        sel = self._sugg_list.curselection() if self._sugg_list.winfo_ismapped() else ()
         if sel and 0 <= int(sel[0]) < len(self._search_suggestions):
             query = self._search_suggestions[int(sel[0])]
             self._search_var.set(query)
@@ -713,12 +738,15 @@ class RelicScannerApp:
         self._foot_lbl.configure(text=f"Consultando '{query}' en warframe.market...")
 
         def worker() -> None:
-            outcome = self._on_search_query(query)
-            if isinstance(outcome, tuple):
-                slots, suggestions = outcome
-            else:
-                slots, suggestions = outcome, []
-            self.post_results(f"busqueda: {query}", slots, suggestions=suggestions)
+            try:
+                outcome = self._on_search_query(query)
+                if isinstance(outcome, tuple):
+                    slots, suggestions = outcome
+                else:
+                    slots, suggestions = outcome, []
+                self.post_results(f"busqueda: {query}", slots, suggestions=suggestions)
+            except Exception as exc:
+                self.post_status(f"Error al consultar '{query}': {exc}")
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -934,6 +962,7 @@ class RelicScannerApp:
         win.geometry("500x360")
         win.configure(bg=theme.BG)
         theme.apply_window_icon(win, self._icon_path)
+        theme.apply_dark_titlebar(win)
 
         tk.Label(
             win,
@@ -996,6 +1025,7 @@ class RelicScannerApp:
             return
 
         self._update_busy = True
+        self._update_lbl.configure(text=f"Descargando v{rel.version}...")
         self._update_action_btn.configure(state="disabled", text="Descargando...")
 
         def on_prog(done: int, total: int) -> None:
@@ -1005,8 +1035,8 @@ class RelicScannerApp:
         def worker() -> None:
             try:
                 installer = download_installer(rel, on_progress=on_prog)
-                self._ui_queue.put(("update_progress", "Iniciando instalador..."))
-                launch_installer(installer)
+                self._pending_installer = installer
+                self._ui_queue.put(("update_progress", "Reiniciando para actualizar..."))
                 self.request_quit()
             except Exception as exc:
                 self._ui_queue.put(("update_error", str(exc)))
@@ -1117,3 +1147,10 @@ class RelicScannerApp:
                 self.root.destroy()
             except tk.TclError:
                 pass
+            if self._pending_installer is not None:
+                try:
+                    self._on_quit()
+                except Exception:
+                    pass
+                launch_installer(self._pending_installer)
+                self._pending_installer = None

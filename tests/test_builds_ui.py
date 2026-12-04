@@ -375,3 +375,64 @@ def test_builds_browser_panel_variants_and_settings_hotkey_escape() -> None:
     finally:
         root.destroy()
         gc.collect()
+
+
+def test_builds_audit_regressions() -> None:
+    import time
+    from relicscanner.ui.theme import bind_mousewheel_recursive
+
+    eq = EquipmentItem("/Lotus/B", "Bassocyst", "Bassocyst", "primary")
+    summary = BuildSummary("s1", "Top Build", "/Lotus/B", "Bassocyst", "primary", "M8RA", False, 5, 10, 0, 2, False, False, "")
+    empty_detail = BuildDetail(summary, None, True, None, False, [], [])
+
+    root = tk.Tk()
+    root.withdraw()
+    hud: BuildsHudOverlay | None = None
+    try:
+        canvas = tk.Canvas(root)
+        box = tk.Frame(canvas)
+        bind_mousewheel_recursive(box, canvas)
+        bind_mousewheel_recursive(box, canvas)
+        assert getattr(box, "_tl_mousewheel_bound", False) is True
+
+        panel = BuildsBrowserPanel(
+            root,
+            suggest_equipment_fn=lambda _q: [],
+            lookup_builds_fn=lambda _q: (EquipmentMatch("B", "b", eq, 1.0, "accepted", "es"), [summary], []),
+            load_detail_fn=lambda _s: empty_detail,
+        )
+        panel._cap_var.set("70")
+        panel._on_capacity_changed()
+        assert panel.user_capacity == 70
+        panel._cap_var.set("abc")
+        panel._on_capacity_changed()
+        assert panel.user_capacity == 70
+        assert panel._cap_var.get() == "70"
+
+        # Build sin variantes no debe lanzar IndexError
+        panel.show_build_detail(empty_detail)
+
+        hud = BuildsHudOverlay(
+            master=root,
+            monitor_rect={"left": 0, "top": 0, "width": 1920, "height": 1080},
+            suggest_equipment_fn=lambda _q: [],
+            lookup_builds_fn=lambda _q: (
+                time.sleep(0.05) or EquipmentMatch("B", "b", eq, 1.0, "accepted", "es"),
+                [summary],
+                [],
+            ),
+            load_detail_fn=lambda _s: empty_detail,
+            scan_upgrade_fn=lambda: (_ for _ in ()).throw(RuntimeError("no")),
+        )
+        hud.start()
+        hud._run_lookup_async("bassocyst")
+        hud.close()
+        time.sleep(0.1)
+        root.update()
+        # Tras cerrar, el resultado tardío no debe reabrir el HUD
+        assert hud._panel_win is None
+    finally:
+        if hud is not None:
+            hud.stop()
+        root.destroy()
+        gc.collect()

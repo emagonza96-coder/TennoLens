@@ -119,6 +119,9 @@ class BuildsBrowserPanel(tk.Frame):
         self._entry.bind("<KeyRelease>", self._on_query_key)
         self._entry.bind("<Return>", self._on_query_submit)
         self._entry.bind("<Tab>", self._on_query_tab)
+        self._entry.bind("<Down>", lambda _e: self._on_query_move(1))
+        self._entry.bind("<Up>", lambda _e: self._on_query_move(-1))
+        self._entry.bind("<Escape>", self._hide_suggestions)
 
         tk.Label(
             row1,
@@ -211,6 +214,7 @@ class BuildsBrowserPanel(tk.Frame):
             font=("Segoe UI", 9),
             activestyle="none",
         )
+        self._sugg_list.bind("<ButtonRelease-1>", self._on_sugg_pick)
         self._sugg_list.bind("<Double-Button-1>", self._on_sugg_pick)
         self._sugg_list.bind("<Return>", self._on_sugg_pick)
 
@@ -452,6 +456,17 @@ class BuildsBrowserPanel(tk.Frame):
                     pady=3,
                     cursor="hand2",
                 ).pack(side="left", padx=(0, 4))
+
+        if not detail.variants:
+            tk.Label(
+                self._content,
+                text="Esta build no incluye variantes de mods disponibles.",
+                bg=theme.BG,
+                fg=theme.MUTED,
+                font=("Segoe UI", 9),
+                pady=12,
+            ).pack(anchor="w")
+            return
 
         self._variant_container = tk.Frame(self._content, bg=theme.BG)
         self._variant_container.pack(fill="both", expand=True)
@@ -799,6 +814,8 @@ class BuildsBrowserPanel(tk.Frame):
     def _toggle_language(self) -> None:
         self.language = "en" if self.language == "es" else "es"
         self._lang_btn_var.set(f"Mods: {self.language.upper()}")
+        if self.current_match is not None and self.current_match.item is not None:
+            self._query_var.set(self.current_match.display_name(self.language))
         if self.current_detail is not None:
             idx = self.current_variant_idx
             self.show_build_detail(self.current_detail)
@@ -814,6 +831,7 @@ class BuildsBrowserPanel(tk.Frame):
         elif raw.isdigit() and int(raw) > 0:
             self.user_capacity = int(raw)
         else:
+            self._cap_var.set(str(self.user_capacity) if self.user_capacity else "")
             return
         if self.current_detail is not None:
             self.show_build_detail(self.current_detail)
@@ -837,6 +855,7 @@ class BuildsBrowserPanel(tk.Frame):
             self._suggestions = self._suggest_fn(query)[:6]
         except Exception:
             self._suggestions = []
+        self._sugg_list.selection_clear(0, tk.END)
         self._sugg_list.delete(0, tk.END)
         if not self._suggestions:
             self._sugg_list.pack_forget()
@@ -844,6 +863,22 @@ class BuildsBrowserPanel(tk.Frame):
         for item in self._suggestions:
             self._sugg_list.insert(tk.END, f"{item.display_name(self.language)} ({item.category})")
         self._sugg_list.pack(fill="x", pady=(6, 0))
+
+    def _on_query_move(self, delta: int) -> str:
+        if not self._suggestions or not self._sugg_list.winfo_ismapped():
+            return "break"
+        sel = self._sugg_list.curselection()
+        count = len(self._suggestions)
+        nxt = ((int(sel[0]) + delta) % count) if sel else (0 if delta >= 0 else count - 1)
+        self._sugg_list.selection_clear(0, tk.END)
+        self._sugg_list.selection_set(nxt)
+        self._sugg_list.activate(nxt)
+        self._sugg_list.see(nxt)
+        return "break"
+
+    def _hide_suggestions(self, _event: tk.Event[Any] | None = None) -> str:
+        self._sugg_list.pack_forget()
+        return "break"
 
     def _on_query_tab(self, _event: tk.Event[Any]) -> str:
         if self._suggestions:
@@ -863,6 +898,13 @@ class BuildsBrowserPanel(tk.Frame):
             self._run_lookup_async(chosen.unique_name)
 
     def _on_query_submit(self, _event: tk.Event[Any] | None = None) -> None:
+        sel = self._sugg_list.curselection() if self._sugg_list.winfo_ismapped() else ()
+        if sel and 0 <= int(sel[0]) < len(self._suggestions):
+            chosen = self._suggestions[int(sel[0])]
+            self._query_var.set(chosen.display_name(self.language))
+            self._sugg_list.pack_forget()
+            self._run_lookup_async(chosen.unique_name)
+            return
         query = self._query_var.get().strip()
         if not query:
             return

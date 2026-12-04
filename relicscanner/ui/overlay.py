@@ -554,9 +554,10 @@ class PriceOverlay:
 
         best_row = next((r for r in rows if r.kind == "best"), None)
         if best_row is not None:
+            short_best = abbreviate_item_name(best_row.name, max_len=20 if len(rows) <= 2 else 28)
             tk.Label(
                 meta,
-                text=f"Mejor: {best_row.name} ({best_row.price_text})",
+                text=f"Mejor: {short_best} ({best_row.price_text})",
                 bg="#0F141E",
                 fg=theme.GREEN,
                 font=("Segoe UI", 8, "bold"),

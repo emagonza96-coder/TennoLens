@@ -66,3 +66,59 @@ def test_cli_flag_and_packaging_files_present() -> None:
     assert Path("packaging/TennoLens.iss").is_file()
     assert Path("packaging/TennoLens.spec").is_file()
     assert Path("pyproject.toml").is_file()
+
+
+def test_app_window_header_tray_toggle_tab_cancel_and_search_error() -> None:
+    import gc
+    import time
+    from PIL import Image
+    from relicscanner.core.config import AppConfig
+    from relicscanner.ui.app_window import RelicScannerApp
+
+    def failing_search(_q: str):
+        raise RuntimeError("sin red")
+
+    app = RelicScannerApp(
+        config=AppConfig(),
+        monitors=[{"left": 0, "top": 0, "width": 1920, "height": 1080}, {"left": 0, "top": 0, "width": 1920, "height": 1080}],
+        ocr_name="rapidocr",
+        suggest_fn=lambda _q: ["Plano de Forma"],
+        on_manual_scan=lambda: None,
+        on_search_query=failing_search,
+        on_toggle_auto=lambda b: b,
+        on_apply_config=lambda _c: None,
+        on_capture_preview=lambda _m, _r: Image.new("RGB", (64, 32)),
+        on_quit=lambda: None,
+    )
+    app.root.withdraw()
+    try:
+        assert app._check_upd_btn.cget("text") == "Buscar act."
+        assert "↻" not in app._check_upd_btn.cget("text")
+
+        app.has_tray = True
+        app._refresh_header()
+        assert not app._tray_btn.winfo_manager()
+
+        app.has_tray = False
+        app._refresh_header()
+        assert bool(app._tray_btn.winfo_manager())
+
+        # Cambiar de Settings a Panel debe cancelar cualquier captura de tecla activa
+        app._switch_tab("settings")
+        called: list[bool] = []
+        app._settings_form._active_hk_cancel = lambda: called.append(True)
+        app._switch_tab("panel")
+        assert called == [True]
+
+        # Error en hilo de búsqueda actualiza el pie en vez de quedarse bloqueado
+        app._run_search_async("glaive")
+        for _ in range(25):
+            if not app._ui_queue.empty():
+                break
+            time.sleep(0.02)
+        kind, payload = app._ui_queue.get_nowait()
+        assert kind == "status"
+        assert "Error al consultar" in str(payload)
+    finally:
+        app.root.destroy()
+        gc.collect()
